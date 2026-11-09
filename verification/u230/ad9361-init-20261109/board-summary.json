@@ -1,0 +1,78 @@
+{
+  "date": "2026-11-09",
+  "build_id": "784d4a0d",
+  "images": {
+    "validated_observation": {
+      "path": "fpga/u230/build/ad9361_control_ila_20261109/control_ila.bit",
+      "sha256": "0deeb771b98e7e0d027d1aaec480aaa64f624517280314d5de11eba8915ce791",
+      "status": "pass_init_and_pn"
+    },
+    "failed_plain": {
+      "path": "fpga/u230/build/ad9361_spi_mode1_final_20261109/u230_sdr.runs/impl_1/u230_sdr_top.bit",
+      "sha256": "fddbfe11962127bc5650cb86396bd5bb00117b8cf0d442568adb55c92b3bfc62",
+      "status": "fail_ctrl_bit74"
+    },
+    "locked_probe": {
+      "path": "fpga/u230/build/ad9361_control_ila_locked_20261109/control_ila.bit",
+      "sha256": "c3410b1267ca88a630ad9cc3254fec1a59f3727b5b5ef5a7622bc7c20ac361d9",
+      "status": "fail_ctrl_bit74"
+    },
+    "locked_valid_probe": {
+      "path": "fpga/u230/build/ad9361_control_ila_locked_valid_20261109/control_ila.bit",
+      "sha256": "905a1ddd717936436c8389f5c09fc44f1a91178fff50f525e35603249b402219",
+      "status": "fail_ctrl_bit74"
+    },
+    "stages_probe": {
+      "path": "fpga/u230/build/ad9361_control_ila_stages_20261109/control_ila.bit",
+      "sha256": "2f24f1358b198c2380300903f559bca9eec5917646fb99d943b575a95f77e45b",
+      "status": "fail_ctrl_bit74"
+    }
+  },
+  "init_sample_rate_rx_hz": 61440000,
+  "init_sample_rate_tx_hz": 61440000,
+  "mode": "2R2T_LVDS_DDR",
+  "pn_repetitions": 3,
+  "pn_observation_ms_per_direction_each": 10000,
+  "pn_positive_four_components": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "pn_negative_four_components": [
+    2,
+    2,
+    2,
+    2
+  ],
+  "rx_delay": "0x20",
+  "tx_delay": "0x40",
+  "root_cause_resolved": false,
+  "full_timing_signoff": false,
+  "host_iq_verified": false,
+  "timestamp_verified": false,
+  "configuration_readback_verify": "NOT_RUN_NO_MATCHING_MASK",
+  "diagnostic_finding": "Completion bit74=0; tag reorder output bit74 becomes 1 before output FIFO; valid DMA output bit74=1. Specific cause unresolved.",
+  "current_board": {
+    "image_key": "validated_observation",
+    "program_record": "program-final-result.txt",
+    "post_restore_ctrl": "host/ctrl-final.log",
+    "post_restore_init": "host/board-init-final.log",
+    "post_restore_state": "host/restored-state-final.log",
+    "post_restore_observe_ms_each": 10000,
+    "bdf": "0000:06:00.0",
+    "driver": "v3pcie",
+    "link_speed": "5.0 GT/s PCIe",
+    "link_width": 4,
+    "driver_refcnt": 0,
+    "recorded_at": "2026-11-09T11:22:17.918240+08:00"
+  },
+  "host_tests": {
+    "ctest_passed": 6,
+    "ctest_failed": 0,
+    "full_build": "pass",
+    "u230_disabled_m300_build": "pass",
+    "m300_discovery_protocol": "pass",
+    "m300_board_test": "not_run"
+  }
+}

@@ -83,7 +83,9 @@ static int32_t ad9361_check_pn(struct ad9361_rf_phy *phy, bool tx,
 	uint32_t num_chan = ad9361_num_phy_chan(conv);
 	uint32_t adi_reg_chan_status;
 	uint32_t adi_reg_status;
+	uint32_t chan_status[4] = {0};
 	uint32_t chan;
+	bool failed, reserved_bits = false;
 
 	for (chan = 0; chan < num_chan; chan++)
 		axi_adc_write(axi_adc, AXI_ADC_REG_CHAN_STATUS(chan),
@@ -91,15 +93,29 @@ static int32_t ad9361_check_pn(struct ad9361_rf_phy *phy, bool tx,
 	no_os_mdelay(delay);
 
 	axi_adc_read(axi_adc, AXI_ADC_REG_STATUS, &adi_reg_status);
-	if (!tx && !(adi_reg_status & AXI_ADC_STATUS))
-		return 1;
+	failed = !tx && !(adi_reg_status & AXI_ADC_STATUS);
 
 	for (chan = 0; chan < num_chan; chan++) {
 		axi_adc_read(axi_adc, AXI_ADC_REG_CHAN_STATUS(chan),
 			     &adi_reg_chan_status);
-		if (adi_reg_chan_status)
-			return 1;
+		chan_status[chan] = adi_reg_chan_status;
+		if (axi_adc_channel_status_failed(adi_reg_chan_status))
+			failed = true;
+		if (adi_reg_chan_status & ~AXI_ADC_CHAN_STATUS_MASK)
+			reserved_bits = true;
 	}
+
+	if (!tx && (failed || reserved_bits)) {
+		printk("RX_TUNE_DIAG status=0x%08"PRIx32" reserved=%u pn=",
+		       adi_reg_status, reserved_bits);
+		for (chan = 0; chan < num_chan; chan++)
+			printk("%s%u:0x%08"PRIx32, chan ? " " : "", chan,
+			       chan_status[chan]);
+		printk("\n");
+	}
+
+	if (failed)
+		return 1;
 
 	return 0;
 }

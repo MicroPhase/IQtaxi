@@ -48,6 +48,12 @@ add_iqtaxi_example(m300_ad9361_status_probe m300/m300_ad9361_status_probe.cpp)
 add_iqtaxi_example(m300_flash_update m300/m300_flash_update.cpp)
 target_link_options(m300_flash_update PRIVATE -Wl,--disable-new-dtags)
 
+if(ENABLE_U230_PCIE)
+    add_iqtaxi_example(u230_ad9361_init u230/u230_ad9361_init.cpp)
+    add_iqtaxi_example(u230_ctrl_smoke u230/u230_ctrl_smoke.cpp)
+    add_iqtaxi_example(u230_peripheral_smoke u230/u230_peripheral_smoke.cpp)
+endif()
+
 find_package(OpenGL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW3 REQUIRED glfw3)

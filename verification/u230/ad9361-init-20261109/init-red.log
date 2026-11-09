@@ -1,0 +1,4 @@
+tests/u230_ad9361_init_test.cpp:1:10: fatal error: U230/u230_ad9361_controller.hpp: 没有那个文件或目录
+    1 | #include "U230/u230_ad9361_controller.hpp"
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+compilation terminated.

@@ -1,0 +1,24 @@
+-- 
+-- ========== IQTAXI Build Configuration ==========
+-- Base features: core library, device driver, GUI, examples and utilities
+-- Plugin status (OFF = not built, ON = built):
+--   SoapySDR : OFF
+--   UHD      : OFF
+--   GNU Radio: OFF
+--   SDR++    : OFF
+--   SDRangel : OFF
+--   HDSDR    : OFF (also requires ENABLE_WIN=ON)
+-- To enable a plugin, re-run CMake from this build directory with one of:
+--   SoapySDR : cmake ../ -DENABLE_SOAPYSDR_IQTAXI=ON
+--   UHD      : cmake ../ -DENABLE_UHD_IQTAXI=ON
+--   GNU Radio: cmake ../ -DENABLE_GNURADIO_IQTAXI=ON
+--   SDR++    : cmake ../ -DENABLE_SDRPP_IQTAXI=ON -DSDRPP_ROOT=/path/to/SDRPlusPlus
+--   SDRangel : cmake ../ -DENABLE_SDRANGEL_IQTAXI=ON -DSDRANGEL_SOURCE_DIR=/path/to/sdrangel
+--   HDSDR    : cmake ../ -DENABLE_WIN=ON -DENABLE_HDSDR_IQTAXI=ON (Windows/MXE)
+-- Multiple -D options may be combined. Plugin dependencies must be installed separately.
+-- ================================================
+-- SDR include directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Core library include directories: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /tmp/iqtaxi-u230-init

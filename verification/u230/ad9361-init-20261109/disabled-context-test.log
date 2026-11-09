@@ -1,0 +1,8 @@
+Internal ctest changing into directory: /tmp/iqtaxi-u230-disabled
+Test project /tmp/iqtaxi-u230-disabled
+    Start 1: ad9361_noos_context
+1/1 Test #1: ad9361_noos_context ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.00 sec

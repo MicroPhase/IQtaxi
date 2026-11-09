@@ -94,6 +94,12 @@
 #define AXI_ADC_PN_ERR			NO_OS_BIT(2)
 #define AXI_ADC_PN_OOS			NO_OS_BIT(1)
 #define AXI_ADC_OVER_RANGE		NO_OS_BIT(0)
+#define AXI_ADC_CHAN_STATUS_MASK	(AXI_ADC_PN_ERR | AXI_ADC_PN_OOS | AXI_ADC_OVER_RANGE)
+
+static inline int axi_adc_channel_status_failed(uint32_t status)
+{
+	return (status & AXI_ADC_CHAN_STATUS_MASK) != 0;
+}
 
 #define AXI_ADC_REG_CHAN_CNTRL_1(c)	(0x0410 + (c) * 0x40)
 #define AXI_ADC_DCFILT_OFFSET(x)	(((x) & 0xFFFF) << 16)

@@ -1,0 +1,7 @@
+[ 14%] Built target sdr_core
+[ 14%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_ad9361_controller.cpp.o
+[ 17%] Linking CXX shared library libsdr_driver.so
+[ 96%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_ad9361_init
+[ 96%] Linking CXX executable u230_ad9361_init
+[100%] Built target u230_ad9361_init

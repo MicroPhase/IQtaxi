@@ -1,0 +1,18 @@
+Internal ctest changing into directory: /tmp/iqtaxi-u230-init
+Test project /tmp/iqtaxi-u230-init
+    Start 1: ad9361_noos_context
+1/6 Test #1: ad9361_noos_context ..............   Passed    0.00 sec
+    Start 2: iqtaxi_clock_reference
+2/6 Test #2: iqtaxi_clock_reference ...........   Passed    5.20 sec
+    Start 3: u230_control_protocol
+3/6 Test #3: u230_control_protocol ............   Passed    0.00 sec
+    Start 4: u230_ad9361_init
+4/6 Test #4: u230_ad9361_init .................   Passed    0.01 sec
+    Start 5: u230_noos_platform
+5/6 Test #5: u230_noos_platform ...............   Passed    0.01 sec
+    Start 6: u230_peripheral_control
+6/6 Test #6: u230_peripheral_control ..........   Passed    0.16 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   5.38 sec

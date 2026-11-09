@@ -37,23 +37,7 @@ constexpr unsigned kPowerReadyPollCount = 500u;
 constexpr unsigned kPowerReadyStableReads = 3u;
 constexpr uint32_t kPowerReadyPollIntervalMs = 10u;
 
-class scoped_noos_context
-{
-public:
-    explicit scoped_noos_context(m300_noos_context* context)
-        : _previous(m300_noos_get_active_context())
-    {
-        m300_noos_set_active_context(context);
-    }
-
-    ~scoped_noos_context()
-    {
-        m300_noos_set_active_context(_previous);
-    }
-
-private:
-    m300_noos_context* _previous;
-};
+using scoped_noos_context = scoped_ad9361_context;
 
 void check_noos(int32_t ret, const char* what)
 {

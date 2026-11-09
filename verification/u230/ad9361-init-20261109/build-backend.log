@@ -1,0 +1,9 @@
+Consolidate compiler generated dependencies of target sdr_core
+[ 14%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 17%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_noos_platform.cpp.o
+[ 17%] Linking CXX shared library libsdr_driver.so
+[ 92%] Built target sdr_driver
+[ 96%] Building CXX object src/driver/CMakeFiles/u230_noos_platform_test.dir/__/__/tests/u230_noos_platform_test.cpp.o
+[100%] Linking CXX executable u230_noos_platform_test
+[100%] Built target u230_noos_platform_test

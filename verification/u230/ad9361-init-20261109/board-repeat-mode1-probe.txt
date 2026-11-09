@@ -1,0 +1,1 @@
+FAIL_U230_PERIPHERAL_SMOKE U230 response sequence mismatch

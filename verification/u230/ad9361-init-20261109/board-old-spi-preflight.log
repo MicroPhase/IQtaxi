@@ -1,0 +1,3 @@
+device=U230 build_id=0x5e211603
+iteration=1/1
+FAIL_U230_AD9361_INIT U230 AD9361 [board preflight]: unexpected AD9361 product ID=128

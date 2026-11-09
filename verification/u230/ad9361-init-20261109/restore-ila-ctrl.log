@@ -1,0 +1,2 @@
+device=U230 id=0 build_id=0x784d4a0d capabilities=0x0000000f
+PASS_U230_CONTROL_SELF_TEST scratch_restored=0x00000000

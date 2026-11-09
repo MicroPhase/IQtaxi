@@ -1,0 +1,5 @@
+U230 AD9361 2R2T LVDS initialization and four-component PN test
+Usage: /tmp/iqtaxi-u230-init/src/example/u230_ad9361_init --run [--id N] [--rate HZ] [--reference HZ] [--observe-ms N] [--repeat N]
+--run performs SPI/AXI writes, initializes both RF paths, scans 25/40/61.44 MSPS,
+and observes RX PRBS / TX internal PN loopback at the requested final rate.
+Host IQ DMA stays disabled. External DAC inputs are zero; TX attenuation is 89.75 dB.

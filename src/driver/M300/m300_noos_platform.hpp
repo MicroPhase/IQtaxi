@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "m300_xdma_ctrl.hpp"
+#include "../ad9361/noos_platform.hpp"
 
 extern "C" {
 #include "no_os_gpio.h"
@@ -12,7 +13,7 @@ extern "C" {
 
 namespace sdr { namespace driver {
 
-class m300_noos_context
+class m300_noos_context : public ad9361_noos_context
 {
 public:
     explicit m300_noos_context(const m300_xdma_ctrl::sptr& ctrl);

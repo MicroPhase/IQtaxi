@@ -1,0 +1,6 @@
+[ 17%] Built target sdr_core
+[ 93%] Built target sdr_driver
+[100%] Built target m300_ad9361_init_probe
+[ 17%] Built target sdr_core
+[ 93%] Built target sdr_driver
+[100%] Built target ad9361_noos_context_test

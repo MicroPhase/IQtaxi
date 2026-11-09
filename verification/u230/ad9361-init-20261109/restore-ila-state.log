@@ -1,0 +1,7 @@
+bist=0x0 observe=0x0
+component=0 adc_pn_control=0x0 dac_datasel=0x3
+component=1 adc_pn_control=0x0 dac_datasel=0x3
+component=2 adc_pn_control=0x0 dac_datasel=0x3
+component=3 adc_pn_control=0x0 dac_datasel=0x3
+protocol_errors=0 response_count=7039
+PASS_U230_RESTORED_STATE

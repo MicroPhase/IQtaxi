@@ -1,0 +1,6 @@
+device=U230 id=0 build_id=0x784d4a0d capabilities=0x0000000f
+reset_release=requested
+board_status=0x0000000f
+board=ready
+spi_product_id[0x37]=0x0a
+close_state=closed

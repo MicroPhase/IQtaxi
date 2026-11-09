@@ -1,0 +1,38 @@
+#include "U230/u230_ad9361_controller.hpp"
+#include "axi_adc_core.h"
+#include <iostream>
+#include <stdexcept>
+using namespace sdr::driver;
+void check(bool ok,const char* why) {if(!ok)throw std::runtime_error(why);}
+int main() {
+ try {
+    check(!axi_adc_channel_status_failed(0x00040000u),"reserved channel status bit treated as PN failure");
+    check(axi_adc_channel_status_failed(AXI_ADC_PN_ERR),"PN_ERR was not detected");
+    check(axi_adc_channel_status_failed(AXI_ADC_PN_OOS),"PN_OOS was not detected");
+    check(axi_adc_channel_status_failed(AXI_ADC_OVER_RANGE),"overrange was not detected");
+    unsigned calls=0;
+    u230_register_io io;
+    io.read_axi=[&](uint32_t)->uint32_t{++calls;throw std::runtime_error("injected AXI failure");};
+    io.write_axi=[&](uint32_t,uint32_t){++calls;};
+    io.read_spi=[&](uint16_t)->uint8_t{++calls;return 0;};
+    io.write_spi=[&](uint16_t,uint8_t){++calls;};
+    u230_ad9361_controller c(io);
+    sdr::api::U230Ad9361Options opts;
+    for(auto rate:{0u,61440001u,100000000u}) {
+        opts.sample_rate_hz=rate;
+        try{c.initialize(opts);throw std::logic_error("invalid rate accepted");}catch(const std::invalid_argument&){}
+        check(calls==0 && !c.initialized(),"invalid rate caused IO/state change");
+    }
+    opts={}; opts.reference_clk_hz=0;
+    try{c.initialize(opts);throw std::logic_error("zero ref accepted");}catch(const std::invalid_argument&){}
+    check(calls==0,"invalid reference caused IO");
+    opts={};
+    for(unsigned n=0;n<2;++n) {
+        try{c.initialize(opts);throw std::logic_error("transport failure accepted");}
+        catch(const std::runtime_error& e){check(std::string(e.what()).find("board preflight")!=std::string::npos,"failure stage missing");}
+        check(!c.initialized() && ad9361_noos_get_active_context()==nullptr,"failure leaked state/context");
+    }
+    check(calls==2,"failed operation silently retried");
+    std::cout<<"PASS U230 initialization validation, retry state, stage and context cleanup\n";
+ } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

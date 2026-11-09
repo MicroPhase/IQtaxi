@@ -1,0 +1,4 @@
+tests/ad9361_noos_context_test.cpp:1:10: fatal error: ad9361/noos_platform.hpp: 没有那个文件或目录
+    1 | #include "ad9361/noos_platform.hpp"
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~
+compilation terminated.

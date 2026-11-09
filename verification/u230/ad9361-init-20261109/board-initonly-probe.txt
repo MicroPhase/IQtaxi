@@ -1,0 +1,4 @@
+device=U230 id=0 build_id=0x5e211603 capabilities=0x0000000f
+board_status=0x00000007
+board=notready
+close_state=closed

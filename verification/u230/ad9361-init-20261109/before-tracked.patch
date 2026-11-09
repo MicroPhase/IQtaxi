@@ -1,0 +1,145 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b1a9414..b9a70c8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ cmake_minimum_required(VERSION 3.11)
+ project(iqtaxi LANGUAGES CXX C)
++enable_testing()
+ 
+ include(GNUInstallDirs)
+ 
+@@ -12,6 +13,7 @@ endif()
+ option(ENABLE_E100 "Build E100 module" ON)
+ option(ENABLE_E200 "Build E200 module" ON)
+ option(ENABLE_WIN "Build Windows static libraries (MXE)" OFF)
++option(ENABLE_U230_PCIE "Build the U230 control backend using libv3pcie" ON)
+ 
+ # Host application integrations are opt-in so the native GUI/API build does
+ # not require third-party SDR application SDKs.
+diff --git a/src/driver/CMakeLists.txt b/src/driver/CMakeLists.txt
+index f3a47a5..2de0b87 100644
+--- a/src/driver/CMakeLists.txt
++++ b/src/driver/CMakeLists.txt
+@@ -13,6 +13,9 @@ else()
+     file(GLOB_RECURSE TRANSPORT_SOURCES CONFIGURE_DEPENDS
+         ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
+     )
++    if(NOT ENABLE_U230_PCIE)
++        list(FILTER TRANSPORT_SOURCES EXCLUDE REGEX "/U230/")
++    endif()
+     add_library(sdr_driver SHARED ${TRANSPORT_SOURCES})
+     set_target_properties(sdr_driver PROPERTIES
+         VERSION 1.0.0
+@@ -47,12 +50,38 @@ target_link_libraries(sdr_driver PUBLIC
+ 
+ if(NOT ENABLE_WIN)
+     target_link_libraries(sdr_driver PRIVATE pthread)
++    if(ENABLE_U230_PCIE)
++        find_path(V3PCIE_INCLUDE_DIR NAMES v3pcie.h)
++        find_library(V3PCIE_LIBRARY NAMES v3pcie)
++        if(NOT V3PCIE_INCLUDE_DIR OR NOT V3PCIE_LIBRARY)
++            message(FATAL_ERROR "ENABLE_U230_PCIE requires v3pcie.h and libv3pcie; install the custom PCIe user library or set CMAKE_PREFIX_PATH")
++        endif()
++        target_include_directories(sdr_driver PRIVATE ${V3PCIE_INCLUDE_DIR})
++        target_link_libraries(sdr_driver PRIVATE ${V3PCIE_LIBRARY})
++    endif()
+     enable_testing()
+     find_package(Threads REQUIRED)
+     add_executable(iqtaxi_clock_reference_test ../../tests/clock_reference_test.cpp)
+     target_include_directories(iqtaxi_clock_reference_test PRIVATE ${SDR_INCLUDE_DIR})
+     target_link_libraries(iqtaxi_clock_reference_test PRIVATE Threads::Threads)
+     add_test(NAME iqtaxi_clock_reference COMMAND iqtaxi_clock_reference_test)
++
++    add_executable(u230_control_protocol_test ../../tests/u230_control_protocol_test.cpp)
++    target_include_directories(u230_control_protocol_test PRIVATE ${SDR_INCLUDE_DIR})
++    add_test(NAME u230_control_protocol COMMAND u230_control_protocol_test)
++
++    if(ENABLE_U230_PCIE)
++        # Real U230 implementation, with v3pcie symbols supplied only by the test.
++        add_executable(u230_peripheral_control_test
++            ../../tests/u230_peripheral_control_test.cpp
++            U230/u230_control_device.cpp)
++        target_include_directories(u230_peripheral_control_test PRIVATE
++            ${SDR_INCLUDE_DIR}/include ${V3PCIE_INCLUDE_DIR})
++        target_link_libraries(u230_peripheral_control_test PRIVATE Threads::Threads)
++        add_test(NAME u230_peripheral_control COMMAND u230_peripheral_control_test)
++        set_tests_properties(u230_peripheral_control PROPERTIES TIMEOUT 30)
++    endif()
++
+ endif()
+ 
+ target_compile_definitions(sdr_driver PRIVATE
+@@ -61,6 +90,7 @@ target_compile_definitions(sdr_driver PRIVATE
+                     
+ target_include_directories(sdr_driver PUBLIC
+         ${SDR_INCLUDE_DIR}
++        ${SDR_INCLUDE_DIR}/include
+         ${CMAKE_CURRENT_SOURCE_DIR}/M300
+         ${M300_NOOS_DIR}
+         ${M300_AD9361_DIR}
+@@ -80,12 +110,12 @@ else()
+     # External programs include iq_taxi/src/driver/*.hpp. Those headers use
+     # ../../../include/sdr/..., which resolves when iq_taxi/include points at
+     # the installed iq_taxi tree (where the public headers live).
++    set(IQTAXI_DRIVER_HEADER_DIRS E100 E200 E206 IQTAXI transport)
++    if(ENABLE_U230_PCIE)
++        list(APPEND IQTAXI_DRIVER_HEADER_DIRS U230)
++    endif()
+     install(DIRECTORY
+-            E100
+-            E200
+-            E206
+-            IQTAXI
+-            transport
++            ${IQTAXI_DRIVER_HEADER_DIRS}
+         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iq_taxi/src/driver
+         COMPONENT RuntimeAPI
+         FILES_MATCHING
+diff --git a/src/example/CMakeLists.txt b/src/example/CMakeLists.txt
+index 8c895c6..ddf7862 100644
+--- a/src/example/CMakeLists.txt
++++ b/src/example/CMakeLists.txt
+@@ -48,6 +48,11 @@ add_iqtaxi_example(m300_ad9361_status_probe m300/m300_ad9361_status_probe.cpp)
+ add_iqtaxi_example(m300_flash_update m300/m300_flash_update.cpp)
+ target_link_options(m300_flash_update PRIVATE -Wl,--disable-new-dtags)
+ 
++if(ENABLE_U230_PCIE)
++    add_iqtaxi_example(u230_ctrl_smoke u230/u230_ctrl_smoke.cpp)
++    add_iqtaxi_example(u230_peripheral_smoke u230/u230_peripheral_smoke.cpp)
++endif()
++
+ find_package(OpenGL REQUIRED)
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(GLFW3 REQUIRED glfw3)
+diff --git a/src/example/README.md b/src/example/README.md
+index 683da56..3bf0a90 100644
+--- a/src/example/README.md
++++ b/src/example/README.md
+@@ -8,6 +8,7 @@
+ | `e200/` | E200 IQ 收发、双通道 RX、录制和回放示例 |
+ | `e206/` | E206 IQ 收发和录制示例 |
+ | `m300/` | M300 PCIe/XDMA、AD9361、RX/TX probe 示例 |
++| `u230/` | U230 自定义 PCIe 控制通道 peek/poke 冒烟工具 |
+ | `tools/` | 跨设备工具，例如固件更新 GUI |
+ | `third_party/` | 示例 GUI 使用的第三方源码 |
+ 
+@@ -24,6 +25,18 @@ M300 当前原生 IQTAXI 主线是 RX-first：
+ - 控制面通过 `/dev/xdma0_h2c_0` 和 `/dev/xdma0_c2h_0` 接入。
+ - TX probe 可用于 FPGA bring-up，但正式 `m300_tx_streamer` 还未接入统一 IQTAXI API。
+ 
++U230 当前只接入独立的控制型 API，不注册为已支持 IQ streaming 的完整 `Device`：
++
++```bash
++cmake -S . -B build-u230 -DENABLE_U230_PCIE=ON
++cmake --build build-u230 --target u230_ctrl_smoke
++build-u230/src/example/u230_ctrl_smoke --id 0 --self-test
++build-u230/src/example/u230_ctrl_smoke --id 0 --peek 0x4
++build-u230/src/example/u230_ctrl_smoke --id 0 --poke 0x10 0xa55a1234
++```
++
++此 backend 使用系统 `libv3pcie` 的 Block DMA channel 0。每条控制命令严格按 H2C 32B 完成后再请求 C2H 32B 响应。写操作客户端只允许 documented RW scratch 地址 `0x10`；`--self-test` 会保存并恢复 scratch 初值。U230 IQ、RF 初始化和时间戳接口仍未开放。
++
+ M300 在线烧录地址 0 的单一启动镜像，并回读校验：
+ 
+ ```bash
