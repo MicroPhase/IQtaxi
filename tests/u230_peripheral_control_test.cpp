@@ -53,6 +53,7 @@ struct Boundary {
     unsigned c2h_calls = 0, closes = 0, opens = 0, in_flight = 0, max_in_flight = 0;
     int selected_id = -1;
     std::array<uint8_t,131072> mapped{};unsigned iq_calls=0;bool iq_timeout=false;
+    unsigned stream_packets=0;
     void reset(uint32_t capabilities = 0xf)
     {
         iq_calls=0;iq_timeout=false;
@@ -250,6 +251,46 @@ void test_radio_timeout_ownership()
     throws([&]{d.captureRx0(12,48);},"pending mailbox reused");
     check(boundary.requests.size()==before,"late ACK could alias a new command");
 }
+void prepare_stream()
+{
+    auto& regs=boundary.registers;
+    regs[key(0x20,0x44a20000)]=2;
+    regs[key(0x20,0x44a20004)]=0x603;
+    boundary.alter=[](Packet&) {
+        const auto& req=boundary.requests.back();
+        if(req[5]==0x20 && req[6]==2 && word(req,12)==0x44a2003c) {
+            auto& r=boundary.registers;
+            ++r[key(0x20,0x44a20040)];r[key(0x20,0x44a20044)]=r[key(0x20,0x44a20040)];
+            const auto op=word(req,16);
+            if(op==1){r[key(0x20,0x44a20008)]=0x822;boundary.stream_packets=0;}
+            else if(op==7)r[key(0x20,0x44a20008)]=0x800;
+            else if(op==6){r[key(0x20,0x44a20078)]=boundary.stream_packets;r[key(0x20,0x44a20068)]=3;}
+        }
+    };
+}
+void test_continuous_stream()
+{
+    boundary.reset();Device d(test_id);prepare_stream();
+    sdr::api::U230RxStreamOptions options;options.packet_count=100;options.packets_per_dma=16;
+    unsigned callbacks=0;
+    const auto report=d.receiveRxStream(options,[&](const uint8_t*,size_t bytes){check(bytes%4096==0,"stream callback length");++callbacks;});
+    check(report.packets==100 && report.dma_count==7 && callbacks==7,"continuous stream DMA aggregation");
+    check(report.samples_per_channel==102000 && report.fpga_queue_high_water==3,"continuous report");
+    check(boundary.registers[key(0x20,0x44a20008)]==0x800,"completed stream not flushed");
+    options.channel_mask=3;
+    const auto dual=d.receiveRxStream(options);
+    check(dual.samples_per_channel==51000 && dual.last_tick==dual.first_tick+50999,"dual sample clock");
+}
+void test_stream_dma_fault_ownership()
+{
+    boundary.reset();Device d(test_id);prepare_stream();boundary.iq_timeout=true;
+    sdr::api::U230RxStreamOptions options;options.packet_count=100;options.packets_per_dma=16;
+    throws([&]{d.receiveRxStream(options);},"continuous DMA failure accepted");
+    const auto calls=boundary.iq_calls;const auto requests=boundary.requests.size();
+    throws([&]{d.receiveRxStream(options);},"faulted continuous mapping reused");
+    check(boundary.iq_calls==calls && boundary.requests.size()==requests,"faulted stream touched hardware");
+    d.peek(0);
+}
 void test_concurrent_transactions()
 {
     boundary.reset();
@@ -340,6 +381,18 @@ extern "C" int fpga_dma_ch_mapped(fpga_t*,unsigned ch,unsigned eng,unsigned leng
     check(ch==1 && eng==2 && timeout>0,"wrong IQ DMA ABI");++boundary.iq_calls;
     if(boundary.iq_timeout){errno=ETIMEDOUT;return -1;}
     using namespace sdr::driver::u230;
+    auto& stream_regs=boundary.registers;
+    if(stream_regs[key(0x20,0x44a20000)]==2) {
+        const auto channels=stream_regs[key(0x20,0x44a20010)]==3 ? 2 : 1;
+        for(unsigned offset=0;offset<length*4;offset+=4096){
+            encode_iq_header(boundary.mapped.data()+offset,false,{4096,0xa0,uint16_t(boundary.stream_packets),1000ull+boundary.stream_packets*(1020/channels)});
+            ++boundary.stream_packets;
+        }
+        if(boundary.stream_packets==stream_regs[key(0x20,0x44a20020)])stream_regs[key(0x20,0x44a20008)]=0x870;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        return length;
+    }
+    using namespace sdr::driver::u230;
     auto& regs=boundary.registers;const auto n=regs[key(0x20,0x44a20020)];
     const auto max=(regs[key(0x20,0x44a20018)]-16)/4;
     size_t out=0;unsigned samples=0;uint16_t seq=0;
@@ -367,6 +420,8 @@ int main()
     run("bounded_capture", test_bounded_capture);
     run("capture_timeout_ownership", test_capture_timeout_ownership);
     run("radio_timeout_ownership", test_radio_timeout_ownership);
+    run("continuous_stream", test_continuous_stream);
+    run("stream_dma_fault_ownership", test_stream_dma_fault_ownership);
     run("concurrent_transactions", test_concurrent_transactions);
     std::cout << "U230_PERIPHERAL_CONTROL passed=" << passed << " failed=" << failed << '\n';
     return failed ? 1 : 0;

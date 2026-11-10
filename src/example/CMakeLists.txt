@@ -49,6 +49,7 @@ add_iqtaxi_example(m300_flash_update m300/m300_flash_update.cpp)
 target_link_options(m300_flash_update PRIVATE -Wl,--disable-new-dtags)
 
 if(ENABLE_U230_PCIE)
+    add_iqtaxi_example(u230_rx_stream u230/u230_rx_stream.cpp)
     add_iqtaxi_example(u230_rx_capture u230/u230_rx_capture.cpp)
     add_iqtaxi_example(u230_ad9361_init u230/u230_ad9361_init.cpp)
     add_iqtaxi_example(u230_ctrl_smoke u230/u230_ctrl_smoke.cpp)

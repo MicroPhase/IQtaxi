@@ -93,6 +93,11 @@ if(NOT ENABLE_WIN)
     add_executable(u230_iq_protocol_test ../../tests/u230_iq_protocol_test.cpp)
     add_test(NAME u230_iq_protocol COMMAND u230_iq_protocol_test)
 
+    add_executable(u230_rx_dma_pump_test ../../tests/u230_rx_dma_pump_test.cpp)
+    target_include_directories(u230_rx_dma_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
+    target_link_libraries(u230_rx_dma_pump_test PRIVATE Threads::Threads)
+    add_test(NAME u230_rx_dma_pump COMMAND u230_rx_dma_pump_test)
+
     add_executable(u230_control_protocol_test ../../tests/u230_control_protocol_test.cpp)
     target_include_directories(u230_control_protocol_test PRIVATE ${SDR_INCLUDE_DIR})
     add_test(NAME u230_control_protocol COMMAND u230_control_protocol_test)

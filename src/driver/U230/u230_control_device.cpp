@@ -1,5 +1,7 @@
 #include "sdr/api/U230ControlDevice.hpp"
 #include "u230_control_protocol.hpp"
+#include "u230_rx_dma_pump.hpp"
+#include <atomic>
 #ifndef U230_CONTROL_ONLY_TEST
 #include "u230_ad9361_controller.hpp"
 #endif
@@ -79,6 +81,7 @@ public:
 #ifndef U230_CONTROL_ONLY_TEST
     U230Ad9361Report initialize_ad9361(const U230Ad9361Options& options) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        if (_stream_active) throw std::runtime_error("RF initialization is busy during RX stream");
         if (!_ad9361) {
             driver::u230_register_io io;
             io.read_spi=[this](uint16_t a){return read_spi(a);};
@@ -96,7 +99,7 @@ public:
             packet_bytes > 4096 || (packet_bytes & 15) || !rate || rate > 61440000)
             throw std::invalid_argument("invalid bounded RX0 capture configuration");
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
-        if (_iq_fault) throw std::runtime_error("IQ session faulted; inspect hardware/DMA before recovery");
+        if (_stream_active || _iq_fault) throw std::runtime_error("IQ session faulted; inspect hardware/DMA before recovery");
         constexpr uint32_t base = driver::u230::axi_stream_base;
         auto read = [&](uint32_t a){ return read_axi(base+a); };
         auto write = [&](uint32_t a,uint32_t v){ write_axi(base+a,v); };
@@ -152,6 +155,81 @@ public:
         command(7); // DMA really completed; buffer copy is complete.
         return result;
     }
+    U230RxStreamReport receive_rx_stream(const U230RxStreamOptions& options,
+                                         const U230RxPacketConsumer& consume)
+    {
+        driver::u230::validate_rx_stream_options(options);
+        // 仅 setup/finish 持有控制锁。DMA 期间允许其他线程经 ch0 读取状态。
+        std::unique_lock<std::recursive_mutex> guard(_transaction_mutex);
+        if (_iq_fault || _stream_active) throw std::runtime_error("U230 IQ session busy/faulted");
+        constexpr uint32_t base = driver::u230::axi_stream_base;
+        const auto read = [&](uint32_t offset) { return read_axi(base+offset); };
+        const auto write = [&](uint32_t offset,uint32_t value) { write_axi(base+offset,value); };
+        if (read(0) != 2 || (read(4)&0x603) != 0x603)
+            throw std::runtime_error("continuous RX ABI v2 unavailable in this FPGA image");
+        const auto command = [&](uint32_t opcode) {
+            const uint32_t expected = read(0x40)+1;
+            write(0x3c,opcode);
+            const auto deadline = std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+            while (read(0x44) != expected) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    throw std::runtime_error("continuous RX command pending; not cancelled");
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            if (read(0x48)) throw std::runtime_error("continuous RX command rejected");
+        };
+        const auto state = (read(8)>>4)&15;
+        if (state != 0 && state != 7) throw std::runtime_error("previous RX session must be drained or reset");
+        void* mapped = fpga_dma_buffer_map(_fpga.get(),1,2);
+        if (!mapped) throw_errno("map continuous U230 RX");
+        _stream_active = true;
+        try {
+            _stream_internal_write = true;
+            command(7);
+            write(0x10,options.channel_mask);
+            write(0x18,4096);
+            write(0x1c,options.sample_rate_hz);
+            write(0x20,options.packet_count);
+            _stream_internal_write = false;
+            guard.unlock();
+            auto report = driver::u230::run_rx_dma_pump(options,mapped,
+                [&](unsigned bytes) {
+                    errno = 0;
+                    const int count = fpga_dma_ch_mapped(_fpga.get(),1,2,bytes/4,5000);
+                    return count < 0 ? count : count*4;
+                },
+                [&] {
+                    std::lock_guard<std::recursive_mutex> lock(_transaction_mutex);
+                    _stream_internal_write = true;
+                    try { command(1); }
+                    catch (...) { _stream_internal_write = false; throw; }
+                    _stream_internal_write = false;
+                }, consume);
+            guard.lock();
+            const auto deadline = std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+            while (((read(8)>>4)&15) != 7) {
+                if (read(0x0c) || std::chrono::steady_clock::now() >= deadline)
+                    throw std::runtime_error("RX did not drain cleanly");
+            }
+            if (read(0x0c)) throw std::runtime_error("RX FPGA fault after DMA completion");
+            _stream_internal_write = true;
+            command(6);
+            report.fpga_queue_high_water = read(0x68);
+            if (read(0x78) != options.packet_count) throw std::runtime_error("RX committed packet count mismatch");
+            command(7);
+            _stream_internal_write = false;
+            _stream_active = false;
+            return report;
+        } catch (...) {
+            if (!guard.owns_lock()) guard.lock();
+            _stream_internal_write = false;
+            _stream_active = false;
+            _iq_fault = true;
+            // 不自动 STOP/FLUSH/重提或复用映射；超时后的活动 DMA 必须由诊断恢复流程处理。
+            throw;
+        }
+    }
+
     void release_lock() noexcept
     {
         if (_lock_fd >= 0) {
@@ -209,6 +287,7 @@ public:
     void write_spi(uint16_t address, uint8_t value)
     {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        if (_stream_active) throw std::runtime_error("RF writes are busy during RX stream");
         if (address > 0x3ff) throw std::invalid_argument("U230 SPI address must be in 0..0x3ff");
         require_capability(driver::u230::capability_spi, "SPI");
         driver::u230::request req{};
@@ -238,6 +317,7 @@ public:
     void write_axi(uint32_t address, uint32_t value)
     {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        if (_stream_active && !_stream_internal_write) throw std::runtime_error("AXI writes are busy during RX stream");
         validate_axi_address(address);
         require_capability(driver::u230::capability_axi, "AXI");
         driver::u230::request req{};
@@ -363,6 +443,8 @@ private:
     uint32_t _next_seq = 0;
     bool _poisoned = false;
     bool _iq_fault = false;
+    bool _stream_active = false;
+    bool _stream_internal_write = false;
     std::recursive_mutex _transaction_mutex;
     U230ControlInfo _info{};
 #ifndef U230_CONTROL_ONLY_TEST
@@ -378,6 +460,9 @@ U230ControlDevice::U230ControlDevice(int fpga_id)
 U230ControlDevice::~U230ControlDevice() = default;
 U230ControlDevice::U230ControlDevice(U230ControlDevice&&) noexcept = default;
 U230ControlDevice& U230ControlDevice::operator=(U230ControlDevice&&) noexcept = default;
+
+U230RxStreamReport U230ControlDevice::receiveRxStream(const U230RxStreamOptions& options, const U230RxPacketConsumer& consume)
+{ return _impl->receive_rx_stream(options,consume); }
 
 std::vector<uint8_t> U230ControlDevice::captureRx0(uint32_t samples,uint32_t packet_bytes,uint32_t rate) { return _impl->capture_rx0(samples,packet_bytes,rate); }
 #ifndef U230_CONTROL_ONLY_TEST

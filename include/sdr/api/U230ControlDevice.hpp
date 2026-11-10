@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "U230Ad9361.hpp"
+#include "U230RxStream.hpp"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -42,6 +43,9 @@ public:
     // A failed DMA poisons further IQ operations; timeout does not cancel hardware.
     std::vector<uint8_t> captureRx0(uint32_t samples, uint32_t packet_bytes = 4096,
                                   uint32_t sample_rate_hz = 61440000);
+    // ABI v2：一轮连续采样，多笔 mapped SG DMA。失败后隔离 IQ 会话，控制读取仍可诊断。
+    U230RxStreamReport receiveRxStream(const U230RxStreamOptions& options,
+                                      const U230RxPacketConsumer& consume = {});
     uint32_t peek(uint32_t byte_address);
     void poke(uint32_t byte_address, uint32_t value);
     uint8_t readSpi8(uint16_t address);
