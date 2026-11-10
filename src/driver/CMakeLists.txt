@@ -76,6 +76,9 @@ if(NOT ENABLE_WIN)
     target_link_libraries(iqtaxi_clock_reference_test PRIVATE Threads::Threads)
     add_test(NAME iqtaxi_clock_reference COMMAND iqtaxi_clock_reference_test)
 
+    add_executable(u230_iq_protocol_test ../../tests/u230_iq_protocol_test.cpp)
+    add_test(NAME u230_iq_protocol COMMAND u230_iq_protocol_test)
+
     add_executable(u230_control_protocol_test ../../tests/u230_control_protocol_test.cpp)
     target_include_directories(u230_control_protocol_test PRIVATE ${SDR_INCLUDE_DIR})
     add_test(NAME u230_control_protocol COMMAND u230_control_protocol_test)
