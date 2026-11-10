@@ -35,6 +35,8 @@ constexpr uint32_t axi_ad9361_base = 0x44a00000;
 constexpr uint32_t axi_ad9361_last = 0x44a0ffff;
 constexpr uint32_t axi_rf_base = 0x44a10000;
 constexpr uint32_t axi_rf_last = 0x44a1ffff;
+constexpr uint32_t axi_stream_base = 0x44a20000;
+constexpr uint32_t axi_stream_last = 0x44a2ffff;
 constexpr uint32_t product_u230 = 0x30333255;
 
 constexpr uint32_t reg_product = 0x0000;

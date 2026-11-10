@@ -6,6 +6,8 @@
 #include <v3pcie.h>
 
 #include <array>
+#include <chrono>
+#include <thread>
 #include <cerrno>
 #include <cstring>
 #include <exception>
@@ -88,6 +90,68 @@ public:
         return _ad9361->initialize(options);
     }
 #endif
+    std::vector<uint8_t> capture_rx0(uint32_t samples, uint32_t packet_bytes, uint32_t rate)
+    {
+        if (!samples || samples > 16384 || (samples & 3) || packet_bytes < 32 ||
+            packet_bytes > 4096 || (packet_bytes & 15) || !rate || rate > 61440000)
+            throw std::invalid_argument("invalid bounded RX0 capture configuration");
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        if (_iq_fault) throw std::runtime_error("IQ session faulted; inspect hardware/DMA before recovery");
+        constexpr uint32_t base = driver::u230::axi_stream_base;
+        auto read = [&](uint32_t a){ return read_axi(base+a); };
+        auto write = [&](uint32_t a,uint32_t v){ write_axi(base+a,v); };
+        if (read(0) != 1 || (read(4) & 0x103) != 0x103)
+            throw std::runtime_error("bounded RX0/time capability unavailable in this FPGA image");
+        auto command = [&](uint32_t opcode) {
+            const auto before = read(0x40);
+            write(0x3c,opcode);
+            const auto expected = before+1;
+            if (read(0x40) != expected) throw std::runtime_error("stream command sequence mismatch");
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+            while (read(0x44) != expected) {
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    _iq_fault=true;
+                    throw std::runtime_error("radio command pending: ownership retained, command not cancelled");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if(read(0x48))throw std::runtime_error("radio rejected stream command");
+        };
+        const auto state=(read(8)>>4)&15;
+        if(state!=0 && state!=7 && state!=8)
+            throw std::runtime_error("previous capture/DMA must be drained before new capture");
+        command(7); // Only idle, fully drained, or a pre-DMA capture fault can flush.
+        write(0x10,1);write(0x18,packet_bytes);write(0x1c,rate);write(0x20,samples);write(0x24,0);
+        const uint32_t packet_samples=(packet_bytes-16)/4;
+        const uint32_t bytes=samples*4+16*((samples+packet_samples-1)/packet_samples);
+        // Map before ARM. Coherent storage remains owned by the driver if a later DMA times out.
+        void* mapped=fpga_dma_buffer_map(_fpga.get(),1,2);
+        if(!mapped)throw_errno("map U230 ch1 SG C2H");
+        command(1);
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+        for(;;) {
+            const auto s=(read(8)>>4)&15;
+            if(s==3)break; // Entire capture is now immutable; no partial DMA is submitted.
+            if(s==8)throw std::runtime_error("RX sample continuity fault: "+std::to_string(read(0x0c)));
+            if(std::chrono::steady_clock::now()>=deadline) {
+                _iq_fault=true;
+                throw std::runtime_error("capture incomplete; no DMA submitted; inspect radio clock/valid");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        errno=0;
+        const int count=fpga_dma_ch_mapped(_fpga.get(),1,2,bytes/4,5000);
+        if(count!=int(bytes/4)) {
+            _iq_fault=true; // Do not unmap/reuse, flush, retry, or pretend this cancelled the active DMA.
+            if(count<0)throw_errno("U230 ch1 SG C2H capture (ownership requires inspection)");
+            throw std::runtime_error("short U230 IQ DMA completion");
+        }
+        std::vector<uint8_t> result(static_cast<uint8_t*>(mapped),static_cast<uint8_t*>(mapped)+bytes);
+        if(((read(8)>>4)&15)!=7 || read(0x78)!=samples || read(0x0c)!=0)
+            throw std::runtime_error("RX final state/sample count/error mismatch");
+        command(7); // DMA really completed; buffer copy is complete.
+        return result;
+    }
     void release_lock() noexcept
     {
         if (_lock_fd >= 0) {
@@ -249,7 +313,8 @@ private:
     {
         if ((address & 3u) != 0 ||
             !((address >= driver::u230::axi_ad9361_base && address <= driver::u230::axi_ad9361_last) ||
-              (address >= driver::u230::axi_rf_base && address <= driver::u230::axi_rf_last))) {
+              (address >= driver::u230::axi_rf_base && address <= driver::u230::axi_rf_last) ||
+              (address >= driver::u230::axi_stream_base && address <= driver::u230::axi_stream_last))) {
             throw std::invalid_argument("U230 AXI address must be aligned and within a documented 64 KiB window");
         }
     }
@@ -297,6 +362,7 @@ private:
     int _lock_fd = -1;
     uint32_t _next_seq = 0;
     bool _poisoned = false;
+    bool _iq_fault = false;
     std::recursive_mutex _transaction_mutex;
     U230ControlInfo _info{};
 #ifndef U230_CONTROL_ONLY_TEST
@@ -313,6 +379,7 @@ U230ControlDevice::~U230ControlDevice() = default;
 U230ControlDevice::U230ControlDevice(U230ControlDevice&&) noexcept = default;
 U230ControlDevice& U230ControlDevice::operator=(U230ControlDevice&&) noexcept = default;
 
+std::vector<uint8_t> U230ControlDevice::captureRx0(uint32_t samples,uint32_t packet_bytes,uint32_t rate) { return _impl->capture_rx0(samples,packet_bytes,rate); }
 #ifndef U230_CONTROL_ONLY_TEST
 U230Ad9361Report U230ControlDevice::initializeAd9361(const U230Ad9361Options& options) { return _impl->initialize_ad9361(options); }
 #endif

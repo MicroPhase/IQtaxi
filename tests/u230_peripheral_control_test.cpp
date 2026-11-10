@@ -1,5 +1,6 @@
 #include "sdr/api/U230ControlDevice.hpp"
 #include <v3pcie.h>
+#include "../src/driver/U230/u230_iq_protocol.hpp"
 
 #include <array>
 #include <cerrno>
@@ -51,8 +52,10 @@ struct Boundary {
     bool h2c_throw = false, c2h_throw = false, overlap_probe = false;
     unsigned c2h_calls = 0, closes = 0, opens = 0, in_flight = 0, max_in_flight = 0;
     int selected_id = -1;
+    std::array<uint8_t,131072> mapped{};unsigned iq_calls=0;bool iq_timeout=false;
     void reset(uint32_t capabilities = 0xf)
     {
+        iq_calls=0;iq_timeout=false;
         requests.clear(); pending.clear(); registers.clear(); alter = {}; caps = capabilities;
         h2c_result = c2h_result = 8; h2c_throw = c2h_throw = overlap_probe = false;
         c2h_calls = closes = opens = in_flight = max_in_flight = 0; selected_id = -1;
@@ -119,7 +122,7 @@ void test_peripheral_routing_and_validation()
         device.writeSpi8(address, 0xff); check_request(0x21, 2, address, 0xff);
         device.writeSpi8(address, 0); check_request(0x21, 2, address, 0);
     }
-    for (uint32_t address : {0x44a00000u, 0x44a0fffcu, 0x44a10000u, 0x44a1fffcu}) {
+    for (uint32_t address : {0x44a00000u, 0x44a0fffcu, 0x44a10000u, 0x44a1fffcu, 0x44a20000u, 0x44a2fffcu}) {
         boundary.registers[key(0x20, address)] = 0xfedcba98;
         check(device.readAxi32(address) == 0xfedcba98, "AXI read result mismatch"); check_request(0x20, 3, address);
         device.writeAxi32(address, 0x87654321); check_request(0x20, 2, address, 0x87654321);
@@ -130,7 +133,7 @@ void test_peripheral_routing_and_validation()
         throws<std::invalid_argument>([&] { device.readSpi8(address); }, "bad SPI address accepted");
         throws<std::invalid_argument>([&] { device.writeSpi8(address, 0); }, "bad SPI write address accepted");
     }
-    for (uint32_t address : {0u, 0x44a00001u, 0x44a0ffffu, 0x44a20000u, 0xffffffffu}) {
+    for (uint32_t address : {0u, 0x44a00001u, 0x44a0ffffu, 0x44a30000u, 0xffffffffu}) {
         throws<std::invalid_argument>([&] { device.readAxi32(address); }, "bad AXI address accepted");
         throws<std::invalid_argument>([&] { device.writeAxi32(address, 0); }, "bad AXI write address accepted");
     }
@@ -197,6 +200,55 @@ void test_transport_closes()
         throws([&] { device.peek(0); }, "boundary exception swallowed");
         expect_closed(device);
     }
+}
+void prepare_capture(bool complete=true)
+{
+    auto& r=boundary.registers;
+    r[key(0x20,0x44a20000)]=1;r[key(0x20,0x44a20004)]=0x103;
+    boundary.alter=[complete](Packet&) {
+        const auto& req=boundary.requests.back();
+        if(req[5]==0x20 && req[6]==2 && word(req,12)==0x44a2003c) {
+            auto& regs=boundary.registers;auto& seq=regs[key(0x20,0x44a20040)];++seq;
+            if(complete)regs[key(0x20,0x44a20044)]=seq;
+            const auto op=word(req,16);
+            regs[key(0x20,0x44a20008)]=op==1 ? 0x30 : 0;
+            regs[key(0x20,0x44a20078)]=regs[key(0x20,0x44a20020)];
+        }
+    };
+}
+void test_bounded_capture()
+{
+    boundary.reset();Device d(test_id);prepare_capture();
+    const auto before=boundary.requests.size();
+    throws<std::invalid_argument>([&]{d.captureRx0(3);},"misaligned finite count accepted");
+    throws<std::invalid_argument>([&]{d.captureRx0(16388);},"buffer overrun accepted");
+    throws<std::invalid_argument>([&]{d.captureRx0(16,4097);},"bad packet accepted");
+    check(boundary.requests.size()==before,"invalid capture touched hardware");
+    const auto data=d.captureRx0(12,48);
+    check(data.size()==80 && boundary.iq_calls==1,"bounded DMA length");
+    const auto first=sdr::driver::u230::decode_iq_header(data.data(),data.size(),false);
+    const auto last=sdr::driver::u230::decode_iq_header(data.data()+48,data.size()-48,false);
+    check(first.length==48 && last.length==32 && last.seq==1 && last.timestamp==first.timestamp+8,"short final packet copy");
+    d.captureRx0(16,48);check(boundary.iq_calls==2,"next capture");
+}
+void test_capture_timeout_ownership()
+{
+    boundary.reset();Device d(test_id);prepare_capture();boundary.iq_timeout=true;
+    throws([&]{d.captureRx0(12,48);},"DMA timeout accepted");
+    check(boundary.iq_calls==1,"DMA retried");
+    const auto before=boundary.requests.size();
+    throws([&]{d.captureRx0(12,48);},"timed-out DMA slot reused");
+    check(boundary.requests.size()==before,"faulted session reset/flushed hardware");
+    d.peek(0); // ch0 diagnostics remain usable after uncertain ch1 ownership.
+}
+void test_radio_timeout_ownership()
+{
+    boundary.reset();Device d(test_id);prepare_capture(false);
+    throws([&]{d.captureRx0(12,48);},"radio mailbox timeout accepted");
+    check(boundary.iq_calls==0,"DMA submitted before capture acknowledgement");
+    const auto before=boundary.requests.size();
+    throws([&]{d.captureRx0(12,48);},"pending mailbox reused");
+    check(boundary.requests.size()==before,"late ACK could alias a new command");
 }
 void test_concurrent_transactions()
 {
@@ -281,6 +333,23 @@ extern "C" int fpga_bl_c2h_ch(fpga_t* fpga, unsigned channel, unsigned int* data
     errno = ETIMEDOUT; return boundary.c2h_result;
 }
 
+extern "C" void* fpga_dma_buffer_map(fpga_t*,unsigned ch,unsigned eng) {
+    check(ch==1 && eng==2,"wrong IQ mapping");return boundary.mapped.data();
+}
+extern "C" int fpga_dma_ch_mapped(fpga_t*,unsigned ch,unsigned eng,unsigned length,long long timeout) {
+    check(ch==1 && eng==2 && timeout>0,"wrong IQ DMA ABI");++boundary.iq_calls;
+    if(boundary.iq_timeout){errno=ETIMEDOUT;return -1;}
+    using namespace sdr::driver::u230;
+    auto& regs=boundary.registers;const auto n=regs[key(0x20,0x44a20020)];
+    const auto max=(regs[key(0x20,0x44a20018)]-16)/4;
+    size_t out=0;unsigned samples=0;uint16_t seq=0;
+    while(samples<n){auto count=std::min(max,n-samples);auto bytes=count*4+16;
+        encode_iq_header(boundary.mapped.data()+out,false,{bytes,0xa0,seq++,1000+samples});
+        out+=bytes;samples+=count;}
+    check(out==length*4,"wrong requested IQ length");regs[key(0x20,0x44a20008)]=0x70;
+    return length;
+}
+
 int main()
 {
     unsigned passed = 0, failed = 0;
@@ -295,6 +364,9 @@ int main()
     run("peripheral_status_and_echo", test_peripheral_status_and_echo);
     run("corrupt_identity_closes", test_corrupt_identity_closes);
     run("transport_closes", test_transport_closes);
+    run("bounded_capture", test_bounded_capture);
+    run("capture_timeout_ownership", test_capture_timeout_ownership);
+    run("radio_timeout_ownership", test_radio_timeout_ownership);
     run("concurrent_transactions", test_concurrent_transactions);
     std::cout << "U230_PERIPHERAL_CONTROL passed=" << passed << " failed=" << failed << '\n';
     return failed ? 1 : 0;

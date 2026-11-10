@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace sdr { namespace api {
 
@@ -36,6 +37,11 @@ public:
     const U230ControlInfo& info() const;
     // Holds exclusive control for the complete no-OS init + four-component PN validation.
     U230Ad9361Report initializeAd9361(const U230Ad9361Options& options = {});
+    // Bounded RX0 only, AD9361 remains 2R2T. Returns complete IQTAXI wire packets.
+    // Call after initializeAd9361; serializes RF control and ch1 capture in this session.
+    // A failed DMA poisons further IQ operations; timeout does not cancel hardware.
+    std::vector<uint8_t> captureRx0(uint32_t samples, uint32_t packet_bytes = 4096,
+                                  uint32_t sample_rate_hz = 61440000);
     uint32_t peek(uint32_t byte_address);
     void poke(uint32_t byte_address, uint32_t value);
     uint8_t readSpi8(uint16_t address);
