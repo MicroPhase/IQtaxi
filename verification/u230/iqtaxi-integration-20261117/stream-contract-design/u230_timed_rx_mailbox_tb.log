@@ -1,0 +1,3 @@
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/vendor/m300_power/i2c_cfg.v:45: warning: timescale for i2c_cfg inherited from another file.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/rtl/u230_sdr_endpoint.v:1: ...: The inherited timescale is here.
+PASS_U230_TIMED_RX_MAILBOX ACK/late one-cycle skew, late/valid/late transitions

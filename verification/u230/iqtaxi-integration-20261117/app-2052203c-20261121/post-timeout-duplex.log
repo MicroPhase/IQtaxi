@@ -1,0 +1,5 @@
+TX_DUPLEX BUILD_ID=2052203c mask=3 physical_pair=RX1+RX2/TX1+TX2
+PASS_PEER_REOPEN mask=3 order=rx-first round=1 old_checked=2408176 reopened_checked=2283270
+PASS_DUPLEX_STOP mask=3 order=rx-first round=1 rx_packets=4477 rx_dma=18 rx_last=97356059304 tx_packets=29472 tx_dma=117 tx_last=97360122088 checked=2283270 delay=14 survivor_target=97356445260
+PASS_PEER_REOPEN mask=3 order=rx-first round=2 old_checked=2468866 reopened_checked=2281740
+PASS_DUPLEX_STOP mask=3 order=rx-first round=2 rx_packets=4474 rx_dma=18 rx_last=97392808524 tx_packets=29984 tx_dma=119 tx_last=97397004230 checked=2281740 delay=14 survivor_target=97393206253

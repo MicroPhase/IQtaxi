@@ -1,0 +1,4 @@
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_stream_lifecycle_test.cpp:4:10: fatal error: ../src/driver/U230/u230_stream_capabilities.hpp: 没有那个文件或目录
+    4 | #include "../src/driver/U230/u230_stream_capabilities.hpp"
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+compilation terminated.

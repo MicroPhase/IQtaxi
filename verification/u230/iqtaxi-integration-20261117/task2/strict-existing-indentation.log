@@ -1,0 +1,8 @@
+src/driver/U230/u230_ad9361_controller.cpp: In member function ‘void sdr::driver::u230_ad9361_controller::Impl::observe(bool, uint32_t)’:
+src/driver/U230/u230_ad9361_controller.cpp:149:13: error: this ‘for’ clause does not guard... [-Werror=misleading-indentation]
+  149 |             for(auto v:result) std::cout<<" 0x"<<std::hex<<v;std::cout<<std::dec<<'\n';
+      |             ^~~
+src/driver/U230/u230_ad9361_controller.cpp:149:62: note: ...this statement, but the latter is misleadingly indented as if it were guarded by the ‘for’
+  149 |             for(auto v:result) std::cout<<" 0x"<<std::hex<<v;std::cout<<std::dec<<'\n';
+      |                                                              ^~~
+cc1plus: all warnings being treated as errors

@@ -1,0 +1,19 @@
+{
+  "linux6.8-device-io": {
+    "url": "https://docs.kernel.org/6.8/driver-api/device-io.html",
+    "bytes": 119079,
+    "sha256": "2111eec8db57732cf05a78d84a083d4818bb36cd1be5809e20a95d4eedf60f35",
+    "success": true
+  },
+  "linux6.8-msi": {
+    "url": "https://docs.kernel.org/6.8/PCI/msi-howto.html",
+    "bytes": 68707,
+    "sha256": "c19f8895ba0ed1c359febb07732446acfd4f33da67c0222ab0599627600b0201",
+    "success": true
+  },
+  "uhd-sync": {
+    "url": "https://files.ettus.com/manual/page_sync.html",
+    "success": false,
+    "error": "HTTP Error 403: Forbidden"
+  }
+}

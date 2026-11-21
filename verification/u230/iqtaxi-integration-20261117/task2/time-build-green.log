@@ -1,0 +1,18 @@
+Consolidate compiler generated dependencies of target sdr_core
+[ 12%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 16%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_impl.cpp.o
+[ 20%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_capabilities.cpp.o
+[ 20%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 20%] Linking CXX shared library libsdr_driver.so
+[ 92%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_device_capabilities_test
+[ 96%] Linking CXX executable u230_device_capabilities_test
+[100%] Built target u230_device_capabilities_test
+[ 12%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 95%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_device_factory_test
+[ 95%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[100%] Linking CXX executable u230_device_factory_test
+[100%] Built target u230_device_factory_test

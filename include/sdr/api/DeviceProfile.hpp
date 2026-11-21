@@ -145,6 +145,18 @@ inline const DeviceProfile& m300_pcie_profile()
     return profile;
 }
 
+// Nominal no-OS envelope, not an RF sweep/analog signoff. RX gain limits
+// depend on LO; setters validate and verify the actual applied configuration.
+inline const DeviceProfile& u230_pcie_profile()
+{
+    static const DeviceProfile profile = {
+        "U230", "pcie", "AD9361", "",
+        {70e6, 6e9, 2.0}, {47e6, 6e9, 2.0},
+        {-3.0, 77.0, 1.0}, {0.0, 89.75, 0.25},
+    };
+    return profile;
+}
+
 } // namespace sdr::api
 
 #endif

@@ -1,4 +1,8 @@
 #include "include/sdr/api/Device.hpp"
+#include "U230/u230_discovery.hpp"
+#if defined(IQTAXI_HAS_U230_PCIE) && !defined(_WIN32)
+#include "U230/u230_device_impl.hpp"
+#endif
 #include "./E100/e100_impl.hpp"
 #include "./E200/e200_impl.hpp"
 #include "./E206/e206_impl.hpp"
@@ -127,6 +131,13 @@ namespace sdr::api {
     }
 
     Device::sptr Device::makeDevice(const std::string device,const std::string addr) {
+        if (sdr::driver::u230::is_device_name(device)) {
+#if defined(IQTAXI_HAS_U230_PCIE) && !defined(_WIN32)
+            return std::make_shared<sdr::driver::u230_device_impl>(addr);
+#else
+            throw std::runtime_error("U230 PCIe backend is not enabled in this build");
+#endif
+        }
         if(device == "E100" || device == "e100" ||
             device == "E100-6G" || device == "E100-10G" ||
             device == "E100_6G" || device == "E100_10G" ||

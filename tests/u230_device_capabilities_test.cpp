@@ -1,0 +1,268 @@
+#include "sdr/api/DeviceCapabilities.hpp"
+#include "sdr/api/U230ControlDevice.hpp"
+#include "src/driver/U230/u230_control_protocol.hpp"
+#include <v3pcie.h>
+#include <array>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <limits>
+#include <stdexcept>
+#include <thread>
+#include <atomic>
+#include <unistd.h>
+#include "support/u230_noos_boundary.hpp"
+using namespace sdr::api;
+namespace p = sdr::driver::u230;
+namespace {
+void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
+template<class E=std::exception,class F> void fails(F f,const char* m){try{f();}catch(const E&){return;}throw std::runtime_error(m);}
+std::array<uint8_t,32> request{};
+std::map<uint32_t,uint32_t> regs;
+unsigned opens=0,commands=0;
+uint32_t failed_axi_address=0;uint16_t failed_axi_status=0;
+constexpr uint32_t t=0x44a20200, r=0x44a20300;
+uint64_t now=0x9fffffff0ULL,last=0x2fffffff1ULL,applied=0;
+uint32_t epoch=7,count=0,applied_count=0,applied_epoch=0;
+bool armed=false,valid=false;
+U230PpsSource source=U230PpsSource::Gps;
+void snapshot(){
+    regs[t+0x30]=uint32_t(now);regs[t+0x34]=uint32_t(now>>32);
+    regs[t+0x38]=epoch;regs[t+0x3c]=uint32_t(last);regs[t+0x40]=uint32_t(last>>32);
+    regs[t+0x44]=count;regs[t+0x48]=(uint32_t(source)<<2)|(valid?2:0)|(armed?1:0);
+    regs[t+0x50]=applied_count;regs[t+0x54]=uint32_t(applied);regs[t+0x58]=uint32_t(applied>>32);regs[t+0x5c]=applied_epoch;
+    regs[t+8]=4|(armed?2:0);
+}
+void apply(){applied=uint64_t(regs[t+0x14])|(uint64_t(regs[t+0x18])<<32);now=applied;++epoch;++applied_count;applied_epoch=epoch;armed=false;snapshot();}
+void write(uint32_t a,uint32_t v){
+    regs[a]=v;
+    if(a==t+0x1c){
+        ++commands;regs[t+0x24]=++regs[t+0x20];
+        if(v==2)apply();
+        if(v==3)armed=true;
+        if(v==4)armed=false;
+        if(v==5){source=U230PpsSource(regs[t+0x10]);valid=false;count=0;}
+        snapshot();
+    }
+    if(a==r+0x1c){regs[r+0x24]=++regs[r+0x20];if(v==2){++regs[r+0xc];regs[r+0x34]=regs[r+0x10];source=U230PpsSource(regs[r+0x6c]);valid=false;snapshot();}}
+}
+}
+struct fpga_t{int id;};
+extern "C" fpga_t* fpga_open(int id){++opens;return new fpga_t{id};}
+extern "C" void fpga_close(fpga_t* d){delete d;}
+extern "C" int fpga_bl_h2c_ch(fpga_t*,unsigned ch,unsigned* data,unsigned n,long long){
+    check(ch==0&&n==8,"capabilities used IQ DMA");std::memcpy(request.data(),data,32);return 8;
+}
+extern "C" int fpga_bl_c2h_ch(fpga_t*,unsigned ch,unsigned* data,unsigned n,long long){
+    check(ch==0&&n==8,"capabilities used IQ DMA");std::array<uint8_t,32> out{};
+    std::memcpy(out.data(),"U23R",4);out[4]=1;out[5]=request[5];
+    p::put_u32(out,8,p::get_u32(request.data(),8));auto op=p::get_u16(request.data(),6);p::put_u16(out,12,op);
+    auto a=p::get_u32(request.data(),12),v=p::get_u32(request.data(),16);
+    if(request[5]==0){p::put_u32(out,16,p::product_u230);p::put_u32(out,20,0x2052201e);p::put_u32(out,24,15);p::put_u32(out,28,v);}
+    else if(request[5]==p::target_axi){
+        if(op==2)write(a,v);
+        auto val=regs[a];
+        if(op==3&&a>=0x44a00404&&a<=0x44a004c4&&(a-0x44a00404)%0x40==0){
+            auto expected=noos_boundary::loop?AXI_ADC_PN_CUSTOM:AXI_ADC_PN9;
+            val=noos_boundary::pn[(a-0x44a00404)/0x40]==expected?0:AXI_ADC_PN_ERR;
+        }
+        p::put_u32(out,16,val);
+        // Hardware time moves between host reads; only the frozen mailbox
+        // snapshot may provide the public high/low words.
+        if(a==t+0x30)now+=0x100000011ULL;
+    }else if(request[5]==p::target_spi){
+        if(op==2)regs[0x80000000+a]=v;
+        p::put_u32(out,16,regs[0x80000000+a]);
+    }else throw std::runtime_error("unexpected target");
+    if(request[5]==p::target_axi && a==failed_axi_address)
+        p::put_u16(out,6,failed_axi_status);
+    std::memcpy(data,out.data(),32);return 8;
+}
+int main(){try{
+    regs[t]=1;regs[t+4]=255;regs[t+8]=4;regs[r]=1;regs[r+4]=7;regs[r+8]=2;snapshot();
+    auto d=Device::makeDevice("U230",std::to_string(300000+::getpid()));
+    auto* c=queryU230Capabilities(*d);check(c,"missing optional capabilities");check(opens==1,"second hardware session");
+    // Read-only runtime capability audit, through the SAME production session.
+    regs[0x44a20000]=2;regs[0x44a20004]=0x3e03;
+    regs[0x44a20100]=2;regs[0x44a20104]=0x1f;
+    auto streams=c->getStreamCapabilities();
+    check(streams.finite_rx && streams.finite_tx && streams.timed_rx && streams.timed_tx,
+          "known finite hardware capabilities lost");
+    check(streams.rx_source_unbounded && streams.rx_source_stop && !streams.tx_source_stop,
+          "RX source STOP confused with TX or DMA cancellation");
+    check(streams.paired_mask2,"paired mask2 capabilities lost");
+    check(!streams.dma_cancel && !streams.bounded_stop && !streams.continuous_rx &&
+          !streams.continuous_tx && !streams.arbitrary_tail && !streams.generic_streamers,
+          "unsupported lifecycle advertised");
+    check(opens==1 && commands==0 && noos_boundary::initializations==0,
+          "stream capability query opened/configured RF or time");
+    regs[0x44a20100]=99;
+    streams=c->getStreamCapabilities();
+    check(!streams.finite_tx && !streams.timed_tx && !streams.paired_mask2,
+          "unknown CSR version guessed compatible");
+    regs[0x44a20100]=2;
+    failed_axi_address=0x44a20100;failed_axi_status=p::status_bad_address;
+    streams=c->getStreamCapabilities();
+    check(streams.finite_rx && !streams.finite_tx && !streams.paired_mask2,
+          "absent TX bank hid valid RX or fabricated TX");
+    failed_axi_status=p::status_axi_error;
+    fails<U230RemoteError>([&]{c->getStreamCapabilities();},"AXI error hidden as absent capability");
+    failed_axi_address=0;failed_axi_status=0;
+    check(c->getStreamCapabilities().finite_tx,"read-only capability error poisoned device");
+    fails([&]{d->get_rx_stream();},"blocked generic RX streamer created");
+#ifdef IQTAXI_TEST_U230_RX_STOP
+    regs[0x44a20004] |= 0x4000;
+    const auto rx = d->get_rx_stream();
+    check(rx && rx == d->get_rx_stream(), "common RX streamer did not share the device session");
+    rx->set_rx_enable_chan(2);
+    check(rx->get_num_channels() == 1 && rx->get_request_num_samps() == 1020,
+          "second physical RX channel was not compacted");
+    regs[0x44a20004] &= ~0x4000;
+#endif
+    fails([&]{d->get_tx_stream();},"blocked generic TX streamer created");
+
+    auto x=c->getTimeContext();check(x.snapshot.tick==0x9fffffff0ULL&&x.snapshot.last_pps_tick==last,"torn 64-bit time");
+    check(!x.rate_valid&&x.sample_rate_hz==0,"uninitialized time rate advertised");
+    fails([&]{c->getTimeLastPps();},"absent PPS silently valid");
+    valid=true;++count;snapshot();check(c->getTimeLastPps()==last,"last PPS not delegated");
+    auto clocks=c->getClockSources();check(clocks.size()==3,"unrouted 10MHz advertised");
+    fails([&]{c->setClockSource(U230ClockSource::External10MHz);},"unrouted 10MHz accepted");
+    c->setTimeSource(U230PpsSource::Gps);
+    auto plan=c->armTimeNextPps(0x123456789abcdef0ULL);check(armed,"next PPS not armed");
+    check(plan.application.target_tick==0x123456789abcdef0ULL,"target torn");
+    auto before=commands;
+    fails([&]{c->setTimeNow(0);},"armed overwrite allowed");
+    fails([&]{c->initializeRf();},"armed RF init allowed");
+    fails([&]{c->configureRf({});},"armed RF config allowed");
+    fails([&]{c->setClockSource(U230ClockSource::GpsPps);},"armed source change allowed");
+    check(commands==before+1,"armed rejection submitted mutating time command"); // source read snapshots once
+    fails([&]{c->waitTimeApplied(plan,std::chrono::milliseconds(0));},"absent PPS didn't time out");check(armed,"timeout cancelled hardware");
+    fails([&]{c->waitTimeApplied(plan,std::chrono::milliseconds(100),[]{return true;});},"wait cancel ignored");check(armed,"wait cancel disarmed hardware");
+    fails<std::invalid_argument>([&]{c->waitTimeApplied(plan,std::chrono::milliseconds(-1));},"negative wait accepted");
+    // A waiter must not retain the configuration lock and block explicit
+    // cancellation by another caller until the full timeout expires.
+    std::atomic<bool> waiting{false},wait_failed{false};
+    std::thread waiter([&]{try{c->waitTimeApplied(plan,std::chrono::milliseconds(500),[&]{waiting=true;return false;});}catch(const std::exception&){wait_failed=true;}});
+    while(!waiting.load())std::this_thread::yield();
+    const auto cancel_begin=std::chrono::steady_clock::now();
+    c->cancelTimeNextPps();waiter.join();
+    check(wait_failed&&std::chrono::steady_clock::now()-cancel_begin<std::chrono::milliseconds(250),"wait held lock across cancellation");
+    check(!armed,"explicit cancel ignored");
+    fails([&]{c->waitTimeApplied(plan,std::chrono::milliseconds(0));},"cancelled token accepted");
+    plan=c->armTimeNextPps(0x100000002ULL);apply();
+    auto s=c->waitTimeApplied(plan,std::chrono::milliseconds(0));check(s.applied_tick==0x100000002ULL,"application token not verified");
+    c->setTimeNow(99);fails([&]{c->waitTimeApplied(plan,std::chrono::milliseconds(0));},"superseded plan accepted");
+    auto cancelled_plan=c->armTimeNextPps(123);c->cancelTimeNextPps();
+    auto replacement_plan=c->armTimeNextPps(123);apply();
+    fails([&]{c->waitTimeApplied(cancelled_plan,std::chrono::milliseconds(0));},"cancelled token aliased an identical re-arm");
+    c->waitTimeApplied(replacement_plan,std::chrono::milliseconds(0));
+    fails([&]{c->waitReferenceLocked(std::chrono::milliseconds(0));},"missing reference lock accepted");
+    fails([&]{c->waitReferenceLocked(std::chrono::milliseconds(20),[]{return true;});},"reference wait cancel ignored");
+    // RF tests use the real controller with the no-OS API boundary faked.
+    // Analog tuning/calibration is deliberately not claimed by these tests.
+    noos_boundary::axi_write=[](uint32_t a,uint32_t v){regs[a]=v;};
+    noos_boundary::spi_write=[](uint16_t a,uint8_t v){regs[0x80000000+a]=v;};
+    regs[0x44a10004]=15;regs[0x44a00000]=regs[0x44a04000]=0x80000;
+    regs[0x44a00040]=regs[0x44a04040]=3;regs[0x44a0005c]=regs[0x44a0405c]=1;
+    regs[0x80000000+REG_PRODUCT_ID]=PRODUCT_ID_9361;
+    regs[0x80000247]=regs[0x80000287]=2;regs[0x80000000+REG_PARALLEL_PORT_CONF_3]=LVDS_MODE;
+    U230Ad9361Options init;init.pn_observation_ms=100;
+    auto report=c->initializeRf(init);check(report.sample_rate_hz==61440000,"RF init not applied");
+    auto rf=c->getRfConfiguration();check(!rf.tx_enabled&&rf.tx_attenuation_mdB[0]==89750,"initialization enabled RF TX");
+    auto context=c->getTimeContext();check(context.configuration_generation>0&&!context.rate_valid,"initialization reused old time rate");
+    d->setTimestamp(0x100000001ULL,0);const auto expected_now=now;check(d->getTimeTicks()==expected_now,"legacy immediate timestamp/tick mapping");
+    fails<std::invalid_argument>([&]{d->setTimestamp(0,2);},"unknown timestamp mode silently accepted");
+    c->setTimeNow(0);check(c->getTimeContext().rate_valid,"explicit re-time not recorded");
+    auto old=c->armTimeNextPps(1000);c->cancelTimeNextPps();
+    d->setSampleRate(30720000);context=c->getTimeContext();
+    check(context.sample_rate_hz==30720000&&!context.rate_valid,"new rate interpreted old epoch");
+    check(context.configuration_generation>old.configuration_generation,"rate did not advance configuration generation");
+    fails([&]{c->waitTimeApplied(old,std::chrono::milliseconds(0));},"old-rate plan accepted");
+    // Verify a next-PPS application, not merely ARMED ACK, validates a new
+    // rate's time context. A timeout alone must leave it invalid.
+    auto rate_plan=c->armTimeNextPps(0);apply();
+    c->cancelTimeNextPps(); // The PPS applied first; cancel cannot undo it.
+    check(c->getTimeContext().rate_valid,"PPS-applied re-time didn't validate rate");
+    c->waitTimeApplied(rate_plan,std::chrono::milliseconds(0));
+    auto g=context.configuration_generation;
+    c->setTimeNow(0);d->set_rx_freq(2300000000ULL,1);check(d->get_rx_freq(0)==2300000000ULL,"RX LO not shared");
+    d->set_tx_freq(2500000000ULL,0);check(d->get_tx_freq(1)==2500000000ULL,"TX LO not shared");
+    check(noos_boundary::initializations==1,"setter reinitialized AD9361");
+    d->set_rx_gain(30,1);check(d->get_rx_gain(1)==30&&d->get_rx_gain(0)==20,"gain not per-channel");
+    auto signed_rf=c->getRfConfiguration();signed_rf.rx_gain_db[0]=-3;
+    signed_rf.tx_attenuation_mdB[1]=60000; // Programming attenuation must NOT enable DMA.
+    auto applied_rf=c->configureRf(signed_rf);
+    check(!applied_rf.tx_enabled&&applied_rf.tx_attenuation_mdB[1]==60000&&regs[0x44a04418]==3,"attenuation config unmuted DAC or ignored requested value");
+    signed_rf.tx_attenuation_mdB[1]=89750;c->configureRf(signed_rf);
+    fails<std::range_error>([&]{d->get_tx_atten(1);},"fractional attenuation silently truncated");
+    fails([&]{d->get_rx_gain(0);},"signed RX gain silently wrapped through unsigned legacy API");
+    signed_rf=c->getRfConfiguration();signed_rf.tx_enabled=true;signed_rf.tx_attenuation_mdB[1]=60000;c->configureRf(signed_rf);
+    check(d->get_tx_atten(1)==60&&c->getRfConfiguration().tx_attenuation_mdB[1]==60000,"legacy attenuation unit not dB");
+    d->set_rx_freq(101000000ULL,0);
+    check(d->get_rx_freq(0)==100999998ULL && d->get_rx_freq(1)==100999998ULL,
+          "RFPLL rounding did not report the applied shared LO");
+    auto before_writes=noos_boundary::writes;
+    // Refuse hardware state inherited from another process even when this
+    // control object's local streaming flags are clear.
+    for(auto version:{2u,1u}) {
+        regs[0x44a20000]=regs[0x44a20100]=version;
+        for(auto address:{0x44a20008u,0x44a20064u,0x44a2000cu,0x44a20108u,0x44a20178u,0x44a2010cu}){
+            regs[address]=address==0x44a20008?0x10:1;
+            fails<U230StateError>([&]{d->set_rx_gain(10,0);},"busy/pending/error v1/v2 hardware allowed RF change");
+            regs[address]=0;
+        }
+        regs[0x44a20008]=1; // A pending mailbox is not an idle acknowledgement.
+        fails<U230StateError>([&]{d->set_rx_gain(10,0);},"pending RX mailbox allowed RF change");
+        regs[0x44a20008]=0;
+    }
+    for(auto bank:{0x44a20000u,0x44a20100u}) {
+        regs[bank]=99;
+        fails<U230StateError>([&]{d->set_rx_gain(10,0);},"unknown stream ABI assumed idle for RF change");
+        regs[bank]=2;
+    }
+    check(before_writes==noos_boundary::writes,"hardware busy touched RF setters");
+    for(auto rate:{0.0,30720000.5,61440001.0,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})fails<std::invalid_argument>([&]{d->setSampleRate(rate);},"invalid rate accepted");
+    fails<std::invalid_argument>([&]{d->set_rx_freq(2400000000ULL,2);},"channel 2 accepted");
+    fails<std::invalid_argument>([&]{d->set_tx_freq(1,0);},"out-of-range TX LO accepted");
+    fails<std::invalid_argument>([&]{d->set_tx_atten(90,0);},"invalid attenuation accepted");
+    auto bad=c->getRfConfiguration();bad.tx_attenuation_mdB[0]=1;
+    fails<std::invalid_argument>([&]{c->configureRf(bad);},"fractional attenuation step accepted");
+    check(before_writes==noos_boundary::writes,"invalid arguments changed RF hardware");
+    old=c->armTimeNextPps(2000);before_writes=noos_boundary::writes;
+    fails([&]{d->set_rx_gain(10,0);},"armed RF tuning accepted");
+    fails([&]{d->setSampleRate(61440000);},"armed rate change accepted");
+    check(noos_boundary::writes==before_writes,"armed RF change touched no-OS");c->cancelTimeNextPps();
+    // A readback mismatch must fault the controller, mute, invalidate time and
+    // refuse later getter/cache success; recovery requires explicit init.
+    noos_boundary::wrong_get="tx_lo_freq";
+    fails([&]{d->set_tx_freq(2600000000ULL,1);},"LO readback mismatch accepted");
+    check(noos_boundary::rf.tx_attenuation_mdB[0]==89750&&regs[0x44a04418]==3,"RF failure didn't mute");
+    noos_boundary::wrong_get.clear();fails([&]{c->getRfConfiguration();},"fault returned stale RF cache");
+    context=c->getTimeContext();check(!context.rate_valid&&context.configuration_generation>g,"RF failure retained valid old time");
+    // Recover explicitly, then inject a no-OS setter fault (not just a bad
+    // readback). Neither failure may masquerade as successful cached tuning.
+    c->initializeRf(init);c->setTimeNow(0);
+    noos_boundary::fail_set="rx_lo_freq";
+    fails([&]{d->set_rx_freq(2200000000ULL,0);},"no-OS setter failure swallowed");
+    check(noos_boundary::rf.tx_attenuation_mdB[0]==89750&&regs[0x44a04418]==3,"setter failure didn't mute");
+    check(!c->getTimeContext().rate_valid,"setter failure retained valid time");
+    noos_boundary::fail_set.clear();
+    c->initializeRf(init);c->setTimeNow(0);
+    noos_boundary::wrong_get="rx_sampling_freq";
+    fails([&]{c->getRfConfiguration();},"mismatched shared-rate getter accepted");
+    noos_boundary::wrong_get.clear();
+    check(!c->getTimeContext().rate_valid,"failed RF getter retained valid time");
+    fails([&]{c->getRfConfiguration();},"failed RF getter retained ready controller");
+    check(noos_boundary::missing_context==0,"fault-path mute lost no-OS context");
+    check(opens==1,"capability opened another device");
+    std::cout<<"PASS U230 public capability, coherent ticks, no PPS, armed interlocks, timeout/cancel and source contract\n";
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+
+#ifdef V3PCIE_CANCEL_CAPABILITY
+extern "C" int fpga_ring_cancel_query(fpga_t*, unsigned, fpga_ring_cancel_req*) {
+    errno=ENOTTY;return -1; // This boundary deliberately models the old driver.
+}
+extern "C" int fpga_ring_cancel_all(fpga_t*, unsigned, unsigned, unsigned, fpga_ring_cancel_req*) {
+    errno=ENOTTY;return -1;
+}
+#endif

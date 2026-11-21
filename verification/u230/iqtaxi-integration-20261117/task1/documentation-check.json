@@ -1,0 +1,16 @@
+{
+  "files": [
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/README.md",
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/U230_STATUS.md",
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/U230_DEVICE.md",
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/superpowers/specs/2026-11-17-u230-iqtaxi-integration-design.md",
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md",
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/README.md",
+    "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/docs/U230_STATUS.md",
+    "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md"
+  ],
+  "links_checked": 31,
+  "task1_completed_steps": 5,
+  "other_task_completed_steps": 0,
+  "passed": true
+}

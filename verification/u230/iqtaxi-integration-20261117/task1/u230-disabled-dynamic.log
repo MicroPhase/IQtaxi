@@ -1,0 +1,225 @@
+
+Dynamic section at offset 0x81ab8 contains 31 entries:
+  标记        类型                         名称/值
+ 0x0000000000000001 (NEEDED)             共享库：[libsdr_core.so.1]
+ 0x0000000000000001 (NEEDED)             共享库：[libstdc++.so.6]
+ 0x0000000000000001 (NEEDED)             共享库：[libm.so.6]
+ 0x0000000000000001 (NEEDED)             共享库：[libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             共享库：[libc.so.6]
+ 0x0000000000000001 (NEEDED)             共享库：[ld-linux-x86-64.so.2]
+ 0x000000000000000e (SONAME)             Library soname: [libsdr_driver.so.1]
+ 0x000000000000001d (RUNPATH)            Library runpath: [/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-disabled/src/core:]
+ 0x000000000000000c (INIT)               0x1b000
+ 0x000000000000000d (FINI)               0x6a2d0
+ 0x0000000000000019 (INIT_ARRAY)         0x81c20
+ 0x000000000000001b (INIT_ARRAYSZ)       120 (bytes)
+ 0x000000000000001a (FINI_ARRAY)         0x81c98
+ 0x000000000000001c (FINI_ARRAYSZ)       8 (bytes)
+ 0x000000006ffffef5 (GNU_HASH)           0x328
+ 0x0000000000000005 (STRTAB)             0x81e8
+ 0x0000000000000006 (SYMTAB)             0x1d50
+ 0x000000000000000a (STRSZ)              46742 (bytes)
+ 0x000000000000000b (SYMENT)             24 (bytes)
+ 0x0000000000000003 (PLTGOT)             0x83000
+ 0x0000000000000002 (PLTRELSZ)           11472 (bytes)
+ 0x0000000000000014 (PLTREL)             RELA
+ 0x0000000000000017 (JMPREL)             0x177d0
+ 0x0000000000000007 (RELA)               0x142f0
+ 0x0000000000000008 (RELASZ)             13536 (bytes)
+ 0x0000000000000009 (RELAENT)            24 (bytes)
+ 0x000000006ffffffe (VERNEED)            0x140e0
+ 0x000000006fffffff (VERNEEDNUM)         5
+ 0x000000006ffffff0 (VERSYM)             0x1387e
+ 0x000000006ffffff9 (RELACOUNT)          62
+ 0x0000000000000000 (NULL)               0x0
+
+UNDEFINED SYMBOLS
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+                 U _Unwind_Resume@GCC_3.0
+                 U _ZN11time_spec_tC1Ed
+                 U _ZN3sdr4core13udp_zero_copy4makeERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES9_RKNS0_22zero_copy_xport_paramsE
+                 U _ZN3sdr4core14xdma_zero_copy4makeERKNS0_21xdma_zero_copy_paramsERKNS0_22zero_copy_xport_paramsE
+                 U _ZNKSt10filesystem7__cxx114path5_List13_Impl_deleterclEPNS2_5_ImplE@GLIBCXX_3.4.26
+                 U _ZNKSt10filesystem7__cxx114path5_List3endEv@GLIBCXX_3.4.26
+                 U _ZNKSt13runtime_error4whatEv@GLIBCXX_3.4
+                 U _ZNKSt5ctypeIcE13_M_widen_initEv@GLIBCXX_3.4.11
+                 U _ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4findEcm@GLIBCXX_3.4.21
+                 U _ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5rfindEcm@GLIBCXX_3.4.21
+                 U _ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7compareEPKc@GLIBCXX_3.4.21
+                 U _ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7compareEmmRKS4_@GLIBCXX_3.4.21
+                 U _ZNKSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEE3strEv@GLIBCXX_3.4.21
+                 U _ZNSo3putEc@GLIBCXX_3.4
+                 U _ZNSo5flushEv@GLIBCXX_3.4
+                 U _ZNSo9_M_insertIPKvEERSoT_@GLIBCXX_3.4.9
+                 U _ZNSo9_M_insertIbEERSoT_@GLIBCXX_3.4.9
+                 U _ZNSo9_M_insertIdEERSoT_@GLIBCXX_3.4.9
+                 U _ZNSo9_M_insertImEERSoT_@GLIBCXX_3.4.9
+                 U _ZNSolsEi@GLIBCXX_3.4
+                 U _ZNSt10filesystem7__cxx114path14_M_split_cmptsEv@GLIBCXX_3.4.26
+                 U _ZNSt10filesystem7__cxx114path5_ListC1ERKS2_@GLIBCXX_3.4.26
+                 U _ZNSt10filesystem7__cxx114path5_ListC1Ev@GLIBCXX_3.4.26
+                 U _ZNSt10filesystem7__cxx114pathdVERKS1_@GLIBCXX_3.4.26
+                 U _ZNSt10filesystem9canonicalERKNS_7__cxx114pathERSt10error_code@GLIBCXX_3.4.26
+                 U _ZNSt11logic_errorC1EPKc@GLIBCXX_3.4.21
+                 U _ZNSt11logic_errorD1Ev@GLIBCXX_3.4
+                 U _ZNSt12out_of_rangeC1EPKc@GLIBCXX_3.4.21
+                 U _ZNSt12out_of_rangeD1Ev@GLIBCXX_3.4
+                 U _ZNSt13runtime_errorC1EPKc@GLIBCXX_3.4.21
+                 U _ZNSt13runtime_errorC1ERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE@GLIBCXX_3.4.21
+                 U _ZNSt13runtime_errorC2ERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE@GLIBCXX_3.4.21
+                 U _ZNSt13runtime_errorD1Ev@GLIBCXX_3.4
+                 U _ZNSt13runtime_errorD2Ev@GLIBCXX_3.4
+                 U _ZNSt15__exception_ptr13exception_ptr10_M_releaseEv@CXXABI_1.3.13
+                 U _ZNSt15__exception_ptr13exception_ptr9_M_addrefEv@CXXABI_1.3.13
+                 U _ZNSt16invalid_argumentC1EPKc@GLIBCXX_3.4.21
+                 U _ZNSt16invalid_argumentD1Ev@GLIBCXX_3.4
+                 U _ZNSt18condition_variable10notify_allEv@GLIBCXX_3.4.11
+                 U _ZNSt18condition_variable10notify_oneEv@GLIBCXX_3.4.11
+                 U _ZNSt18condition_variable4waitERSt11unique_lockISt5mutexE@GLIBCXX_3.4.30
+                 U _ZNSt18condition_variableC1Ev@GLIBCXX_3.4.11
+                 U _ZNSt18condition_variableD1Ev@GLIBCXX_3.4.11
+                 U _ZNSt3_V215system_categoryEv@GLIBCXX_3.4.21
+                 U _ZNSt6chrono3_V212steady_clock3nowEv@GLIBCXX_3.4.19
+                 U _ZNSt6localeC1Ev@GLIBCXX_3.4
+                 U _ZNSt6localeD1Ev@GLIBCXX_3.4
+                 U _ZNSt6thread15_M_start_threadESt10unique_ptrINS_6_StateESt14default_deleteIS1_EEPFvvE@GLIBCXX_3.4.22
+                 U _ZNSt6thread4joinEv@GLIBCXX_3.4.11
+                 U _ZNSt6thread6_StateD2Ev@GLIBCXX_3.4.22
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_replaceEmmPKcm@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE12_M_constructEmc@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8_M_eraseEmm@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_appendEPKcm@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_assignERKS4_@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm@GLIBCXX_3.4.21
+                 U _ZNSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEEC1Ev@GLIBCXX_3.4.26
+                 U _ZNSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEED1Ev@GLIBCXX_3.4.21
+                 U _ZNSt8ios_base4InitC1Ev@GLIBCXX_3.4
+                 U _ZNSt8ios_base4InitD1Ev@GLIBCXX_3.4
+                 U _ZNSt8ios_baseC2Ev@GLIBCXX_3.4
+                 U _ZNSt8ios_baseD2Ev@GLIBCXX_3.4
+                 U _ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E@GLIBCXX_3.4
+                 U _ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_PKS3_l@GLIBCXX_3.4.9
+                 U _ZSt16__throw_bad_castv@GLIBCXX_3.4
+                 U _ZSt17__throw_bad_allocv@GLIBCXX_3.4
+                 U _ZSt17current_exceptionv@CXXABI_1.3.3
+                 U _ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE@CXXABI_1.3.3
+                 U _ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base@GLIBCXX_3.4
+                 U _ZSt18_Rb_tree_incrementPKSt18_Rb_tree_node_base@GLIBCXX_3.4
+                 U _ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base@GLIBCXX_3.4
+                 U _ZSt19__throw_logic_errorPKc@GLIBCXX_3.4
+                 U _ZSt20__throw_length_errorPKc@GLIBCXX_3.4
+                 U _ZSt20__throw_system_errori@GLIBCXX_3.4.11
+                 U _ZSt24__throw_out_of_range_fmtPKcz@GLIBCXX_3.4.20
+                 U _ZSt25__throw_bad_function_callv@GLIBCXX_3.4.14
+                 U _ZSt28__throw_bad_array_new_lengthv@GLIBCXX_3.4.29
+                 U _ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_@GLIBCXX_3.4
+                 U _ZSt4cerr@GLIBCXX_3.4
+                 U _ZSt4cout@GLIBCXX_3.4
+                 U _ZSt4endlIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_@GLIBCXX_3.4
+                 U _ZSt7nothrow@GLIBCXX_3.4
+                 U _ZSt9terminatev@GLIBCXX_3.4
+                 U _ZStlsISt11char_traitsIcEERSt13basic_ostreamIcT_ES5_PKc@GLIBCXX_3.4
+                 U _ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St8_SetfillIS3_E@GLIBCXX_3.4
+                 U _ZTINSt6thread6_StateE@GLIBCXX_3.4.22
+                 U _ZTISt11logic_error@GLIBCXX_3.4
+                 U _ZTISt12out_of_range@GLIBCXX_3.4
+                 U _ZTISt13runtime_error@GLIBCXX_3.4
+                 U _ZTISt16invalid_argument@GLIBCXX_3.4
+                 U _ZTISt9exception@GLIBCXX_3.4
+                 U _ZTTNSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEEE@GLIBCXX_3.4.21
+                 U _ZTVN10__cxxabiv117__class_type_infoE@CXXABI_1.3
+                 U _ZTVN10__cxxabiv120__si_class_type_infoE@CXXABI_1.3
+                 U _ZTVNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEEE@GLIBCXX_3.4.21
+                 U _ZTVNSt7__cxx1119basic_ostringstreamIcSt11char_traitsIcESaIcEEE@GLIBCXX_3.4.21
+                 U _ZTVSt15basic_streambufIcSt11char_traitsIcEE@GLIBCXX_3.4
+                 U _ZTVSt9basic_iosIcSt11char_traitsIcEE@GLIBCXX_3.4
+                 U _ZdaPv@GLIBCXX_3.4
+                 U _ZdlPvm@CXXABI_1.3.9
+                 U _ZeqRK11time_spec_tS1_
+                 U _Znam@GLIBCXX_3.4
+                 U _Znwm@GLIBCXX_3.4
+                 U _ZnwmRKSt9nothrow_t@GLIBCXX_3.4
+                 U __cxa_allocate_exception@CXXABI_1.3
+                 U __cxa_atexit@GLIBC_2.2.5
+                 U __cxa_begin_catch@CXXABI_1.3
+                 U __cxa_end_catch@CXXABI_1.3
+                 w __cxa_finalize@GLIBC_2.2.5
+                 U __cxa_free_exception@CXXABI_1.3
+                 U __cxa_guard_acquire@CXXABI_1.3
+                 U __cxa_guard_release@CXXABI_1.3
+                 w __cxa_pure_virtual@CXXABI_1.3
+                 U __cxa_rethrow@CXXABI_1.3
+                 U __cxa_throw@CXXABI_1.3
+                 U __dynamic_cast@CXXABI_1.3
+                 U __errno_location@GLIBC_2.2.5
+                 U __fdelt_chk@GLIBC_2.15
+                 U __fprintf_chk@GLIBC_2.3.4
+                 w __gmon_start__
+                 U __gxx_personality_v0@CXXABI_1.3
+                 U __isoc99_sscanf@GLIBC_2.7
+                 U __libc_single_threaded@GLIBC_2.32
+                 U __printf_chk@GLIBC_2.3.4
+                 U __snprintf_chk@GLIBC_2.3.4
+                 U __stack_chk_fail@GLIBC_2.4
+                 U __tls_get_addr@GLIBC_2.3
+                 U access@GLIBC_2.2.5
+                 U bind@GLIBC_2.2.5
+                 U calloc@GLIBC_2.2.5
+                 U close@GLIBC_2.2.5
+                 U fchmod@GLIBC_2.2.5
+                 U fcntl@GLIBC_2.2.5
+                 U flock@GLIBC_2.2.5
+                 U free@GLIBC_2.2.5
+                 U freeifaddrs@GLIBC_2.3
+                 U ftruncate@GLIBC_2.2.5
+                 U getenv@GLIBC_2.2.5
+                 U getifaddrs@GLIBC_2.3
+                 U getpid@GLIBC_2.2.5
+                 U glob@GLIBC_2.27
+                 U globfree@GLIBC_2.2.5
+                 U inet_ntop@GLIBC_2.2.5
+                 U inet_pton@GLIBC_2.2.5
+                 U ioctl@GLIBC_2.2.5
+                 U lroundf@GLIBC_2.2.5
+                 U lseek@GLIBC_2.2.5
+                 U malloc@GLIBC_2.2.5
+                 U memcmp@GLIBC_2.2.5
+                 U memcpy@GLIBC_2.14
+                 U memmove@GLIBC_2.2.5
+                 U memset@GLIBC_2.2.5
+                 U nanosleep@GLIBC_2.2.5
+                 U open@GLIBC_2.2.5
+                 U pthread_cond_clockwait@GLIBC_2.34
+                 U pthread_mutex_lock@GLIBC_2.2.5
+                 U pthread_mutex_unlock@GLIBC_2.2.5
+                 U pthread_setschedparam@GLIBC_2.2.5
+                 U putchar@GLIBC_2.2.5
+                 U puts@GLIBC_2.2.5
+                 U read@GLIBC_2.2.5
+                 U recvfrom@GLIBC_2.2.5
+                 U sched_get_priority_max@GLIBC_2.2.5
+                 U select@GLIBC_2.2.5
+                 U sendto@GLIBC_2.2.5
+                 U setsockopt@GLIBC_2.2.5
+                 U snprintf@GLIBC_2.2.5
+                 U socket@GLIBC_2.2.5
+                 U stderr@GLIBC_2.2.5
+                 U strcmp@GLIBC_2.2.5
+                 U strerror@GLIBC_2.2.5
+                 U strlen@GLIBC_2.2.5
+                 U strsep@GLIBC_2.2.5
+                 U strtol@GLIBC_2.2.5
+                 U strtoul@GLIBC_2.2.5
+                 U usleep@GLIBC_2.2.5
+                 U write@GLIBC_2.2.5
+
+LDD
+	linux-vdso.so.1 (0x00007ffd5a214000)
+	libsdr_core.so.1 => /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-disabled/src/core/libsdr_core.so.1 (0x00007b7acc604000)
+	libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007b7acc200000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007b7acc4ee000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007b7acc4ce000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007b7acbe00000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007b7acc6a6000)

@@ -1,0 +1,46 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task3
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task3
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+    Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start  8: u230_stream_lifecycle
+1/2 Test  #8: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+    Test #12: u230_device_capabilities .........   Passed    0.86 sec
+    Start 12: u230_device_capabilities
+2/2 Test #12: u230_device_capabilities .........   Passed    0.86 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   8.62 sec

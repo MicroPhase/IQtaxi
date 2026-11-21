@@ -1,0 +1,11 @@
+######################################################
+##     Soapy SDR -- the SDR abstraction library     ##
+######################################################
+
+Found device 0
+  addr = 0
+  device = U230
+  driver = U230_PCIE
+  label = U230 PCIe (FPGA 0)
+
+

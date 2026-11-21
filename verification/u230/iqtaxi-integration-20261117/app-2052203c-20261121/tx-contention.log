@@ -1,0 +1,30 @@
+
+pressure-1.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10539 rx_dma=42 rx_last=87139586524 tx_packets=5920 tx_dma=25 tx_last=87141019144 checked=4605766 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10538 rx_dma=42 rx_last=87167288381 tx_packets=5920 tx_dma=25 tx_last=87168722021 checked=4604746 delay=14 survivor_target=0
+
+pressure-2.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10538 rx_dma=42 rx_last=87195466368 tx_packets=5920 tx_dma=25 tx_last=87196900008 checked=4604746 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10539 rx_dma=42 rx_last=87223211214 tx_packets=5920 tx_dma=25 tx_last=87224643834 checked=4605766 delay=14 survivor_target=0
+
+pressure-3.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10538 rx_dma=42 rx_last=87251385344 tx_packets=5920 tx_dma=25 tx_last=87252818984 checked=4604746 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10540 rx_dma=42 rx_last=87279140727 tx_packets=5920 tx_dma=25 tx_last=87280572327 checked=4606786 delay=14 survivor_target=0
+
+pressure-4.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10539 rx_dma=42 rx_last=87307301837 tx_packets=5920 tx_dma=25 tx_last=87308734457 checked=4605766 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10541 rx_dma=42 rx_last=87335170914 tx_packets=5920 tx_dma=25 tx_last=87336601494 checked=4607806 delay=14 survivor_target=0
+
+pressure-5.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10539 rx_dma=42 rx_last=87363565143 tx_packets=5920 tx_dma=25 tx_last=87364997763 checked=4605766 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10538 rx_dma=42 rx_last=87391152368 tx_packets=5920 tx_dma=25 tx_last=87392586008 checked=4604746 delay=14 survivor_target=0
+
+pressure-6.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10543 rx_dma=42 rx_last=87419477386 tx_packets=5920 tx_dma=25 tx_last=87420905926 checked=4609846 delay=14 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10540 rx_dma=42 rx_last=87447207703 tx_packets=5920 tx_dma=25 tx_last=87448639303 checked=4606786 delay=14 survivor_target=0

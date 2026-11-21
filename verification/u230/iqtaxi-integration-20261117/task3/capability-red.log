@@ -1,0 +1,7 @@
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp: In function ‘int main()’:
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:84:21: error: ‘class sdr::api::U230DeviceCapabilities’ has no member named ‘getStreamCapabilities’
+   84 |     auto streams=c->getStreamCapabilities();
+      |                     ^~~~~~~~~~~~~~~~~~~~~
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:96:16: error: ‘class sdr::api::U230DeviceCapabilities’ has no member named ‘getStreamCapabilities’
+   96 |     streams=c->getStreamCapabilities();
+      |                ^~~~~~~~~~~~~~~~~~~~~

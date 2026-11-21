@@ -1,0 +1,30 @@
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/vendor/m300_power/i2c_cfg.v:45: warning: timescale for i2c_cfg inherited from another file.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/rtl/u230_sdr_endpoint.v:1: ...: The inherited timescale is here.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:325: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:326: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:327: warning: @* is sensitive to all 16 words in array 'cfg_len'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:329: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:330: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:331: warning: @* is sensitive to all 16 words in array 'cfg_len'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:333: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:334: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:335: warning: @* is sensitive to all 16 words in array 'cfg_len'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:336: warning: @* is sensitive to all 16 words in array 'cfg_desc'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:338: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:339: warning: @* is sensitive to all 16 words in array 'cfg_addr'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:340: warning: @* is sensitive to all 16 words in array 'cfg_len'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:341: warning: @* is sensitive to all 16 words in array 'cfg_desc'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:350: warning: @* is sensitive to all 16 words in array 'cfg_tag'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:351: warning: @* is sensitive to all 16 words in array 'cfg_tag'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:352: warning: @* is sensitive to all 16 words in array 'cfg_tag'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:353: warning: @* is sensitive to all 16 words in array 'cfg_tag'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:355: warning: @* is sensitive to all 4 words in array 'queue_count'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:358: warning: @* is sensitive to all 4 words in array 'r_h2c_queue_count'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:366: warning: @* is sensitive to all 16 words in array 'event_mem'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:367: warning: @* is sensitive to all 16 words in array 'event_mem'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:391: warning: @* is sensitive to all 16 words in array 'cfg_len'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:418: warning: @* is sensitive to all 4 words in array 'grant_id'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:419: warning: @* is sensitive to all 4 words in array 'grant_id'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:432: warning: @* is sensitive to all 4 words in array 'grant_id'.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/src/dma_multichannel_core.v:433: warning: @* is sensitive to all 4 words in array 'grant_id'.
+PASS_U230_IQ_DMA_LIFECYCLE events=14 engines=4 early/final/clean_error Block/SG/drain

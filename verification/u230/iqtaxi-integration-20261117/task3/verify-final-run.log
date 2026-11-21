@@ -1,0 +1,24 @@
+final-build-u230-task3 0
+final-tests-u230-task3 0
+final-m300-u230-task3 0
+final-build-u230-task3-disabled 0
+final-tests-u230-task3-disabled 0
+final-m300-u230-task3-disabled 0
+final-repeat-lifecycle-capabilities 0
+final-strict-u230_device_capabilities 0
+final-strict-u230_device_capabilities_test 0
+final-strict-u230_stream_lifecycle_test 0
+final-strict-u230_peripheral_control_test 0
+final-driver-ring-tests 0
+final-off-dynamic 0
+final-off-symbols 0
+final-handles-before 1
+final-safe-before 0
+final-board-compile 0
+final-board-ldd 0
+final-board-capabilities 0
+final-safe-after 0
+final-handles-after 1
+final-diff-check-host 0
+final-diff-check-fpga 0
+PASS_TASK3_AUDIT_CHECKPOINT — full lifecycle BLOCKED

@@ -1,0 +1,2 @@
+build=2052201e rx_version=2 rx_features=3e03 tx_version=2 tx_features=1f finite_rx=1 finite_tx=1 timed_rx=1 timed_tx=1 paired_mask2=1 rx_source_unbounded=1 rx_source_stop=1 tx_source_stop=0 dma_cancel=0 bounded_stop=0 continuous_rx=0 continuous_tx=0 arbitrary_tail=0 generic_streamers=0
+PASS_BOARD_READ_ONLY_CAPABILITIES no RF init, IQ DMA, STOP or reset

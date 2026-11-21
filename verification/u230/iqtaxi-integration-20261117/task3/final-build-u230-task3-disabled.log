@@ -1,0 +1,46 @@
+[  8%] Built target sdr_core
+[ 11%] Built target u230_capture_metadata_test
+[ 11%] Built target u230_iq_protocol_test
+[  8%] Built target u230_channel_mode_test
+[ 12%] Built target u230_tx_queued_pump_test
+[ 11%] Built target iqtaxi_clock_reference_test
+[ 14%] Built target u230_rx_queued_pump_test
+[ 15%] Built target u230_stream_lifecycle_test
+[ 16%] Built target ANTSDRUtil
+[ 19%] Built target u230_rx_dma_pump_test
+[ 19%] Built target u230_control_protocol_test
+[ 25%] Built target iqtaxi_firmware_update_gui
+[ 45%] Built target sdr_driver
+[ 52%] Built target e100_full_duplex_test
+[ 52%] Built target e100_tx_harmonic_test
+[ 52%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[ 52%] Built target ad9361_noos_context_test
+[ 56%] Built target e100_replay_iq_test
+[ 56%] Built target e100_test
+[ 56%] Built target e100_control_stress_test
+[ 56%] Built target e100_record_iq_test
+[ 64%] Built target e200_iq_example
+[ 64%] Built target e200_dual_rx_capture
+[ 64%] Built target e206_record_iq_test
+[ 64%] Built target e206_iq_example
+[ 64%] Built target e200_replay_iq_test
+[ 66%] Built target e100_rate_switch_probe
+[ 66%] Built target e200_record_iq_test
+[ 75%] Built target m300_discovery_probe
+[ 75%] Built target m300_iqtaxi_2r2t_test
+[ 75%] Built target m300_iqtaxi_rx_example
+[ 76%] Built target m300_discovery_protocol_test
+[ 75%] Built target m300_xdma_smoke
+[ 75%] Built target m300_iqtaxi_tx_example
+[ 76%] Built target e206_replay_iq_test
+[ 85%] Built target m300_rx_iq_probe
+[ 85%] Built target m300_ad9361_init_probe
+[ 85%] Built target m300_tx_iq_probe
+[ 85%] Built target m300_ad9361_status_probe
+[ 85%] Built target m300_rx_stream_probe
+[ 87%] Built target m300_ad9361_spi_probe
+[ 87%] Built target m300_flash_update
+[100%] Built target e100_gui
+[100%] Built target m300_iq_gui
+[100%] Linking CXX executable u230_device_factory_test
+[100%] Built target u230_device_factory_test

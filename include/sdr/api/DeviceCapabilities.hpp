@@ -1,0 +1,59 @@
+#ifndef SDR_API_DEVICE_CAPABILITIES_HPP
+#define SDR_API_DEVICE_CAPABILITIES_HPP
+#include "Device.hpp"
+#include "U230Ad9361.hpp"
+#include "U230Time.hpp"
+#include "U230Reference.hpp"
+#include "U230StreamCapabilities.hpp"
+#include <chrono>
+#include <functional>
+namespace sdr { namespace api {
+struct U230TimeContext {
+    U230TimeSnapshot snapshot;
+    uint64_t configuration_generation = 0;
+    uint32_t sample_rate_hz = 0;
+    bool rate_valid = false; // Init/rate change/failure requires explicit re-time.
+};
+struct U230TimePlan {
+    U230TimeToken application;
+    uint64_t configuration_generation = 0;
+    uint64_t request_id = 0; // Host-session ticket; do not serialize/reuse on reopen.
+};
+// Optional side interface. Does not add slots to Device/streamer vtables.
+// Borrowed pointer: keep the owning Device alive. Exceptions propagate; no
+// unsupported operation is silently emulated with a cache or host time.
+class API_EXPORT U230DeviceCapabilities {
+public:
+    virtual ~U230DeviceCapabilities() = default;
+    virtual U230Ad9361Report initializeRf(const U230Ad9361Options& options = {}) = 0;
+    virtual U230RfConfiguration getRfConfiguration() = 0;
+    virtual U230RfConfiguration configureRf(const U230RfConfiguration&) = 0;
+    virtual U230TimeContext getTimeContext() = 0;
+    virtual uint64_t getTimeLastPps() = 0; // Throws before a valid selected PPS.
+    virtual void setTimeNow(uint64_t tick) = 0;
+    virtual U230TimePlan armTimeNextPps(uint64_t tick) = 0;
+    // A wait timeout/cancel only stops waiting, NOT the armed hardware load.
+    virtual U230TimeSnapshot waitTimeApplied(const U230TimePlan&,
+        std::chrono::milliseconds timeout, const std::function<bool()>& cancelled = {}) = 0;
+    virtual void cancelTimeNextPps() = 0;
+    virtual std::vector<U230ClockSource> getClockSources() = 0;
+    virtual std::vector<U230PpsSource> getTimeSources() = 0;
+    virtual U230ClockSource getClockSource() = 0;
+    virtual U230PpsSource getTimeSource() = 0;
+    virtual uint32_t setClockSource(U230ClockSource) = 0;
+    virtual void setTimeSource(U230PpsSource) = 0;
+    virtual uint32_t setSyncSource(const U230ReferenceConfig&, U230PpsSource) = 0;
+    virtual U230ReferenceStatus getReferenceStatus() = 0;
+    virtual U230ReferenceStatus waitReferenceLocked(std::chrono::milliseconds,
+        const std::function<bool()>& cancelled = {}) = 0;
+    // Append new optional slots; do not reorder the existing RF/time methods.
+    // Read-only CSR query through the same lease. Missing banks are absent;
+    // transport/protocol failures propagate. Does not initialize RF or DMA.
+    virtual U230StreamCapabilities getStreamCapabilities() = 0;
+};
+// nullptr means explicitly unsupported (including older E-series/M300).
+inline U230DeviceCapabilities* queryU230Capabilities(Device& device) noexcept {
+    return dynamic_cast<U230DeviceCapabilities*>(&device);
+}
+}} // namespace sdr::api
+#endif

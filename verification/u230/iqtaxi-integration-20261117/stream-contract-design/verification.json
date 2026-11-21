@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "scope": "Design/docs and pre-existing simulation baseline only; no new functionality verified",
+  "checked_baseline_files": 868,
+  "protected_artifacts": 261,
+  "changed_baseline_files": {
+    "host": [
+      "docs/U230_STATUS.md",
+      "docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md",
+      "docs/superpowers/specs/2026-11-17-u230-iqtaxi-integration-design.md"
+    ],
+    "fpga_driver": [
+      "docs/U230_STATUS.md",
+      "docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md"
+    ]
+  },
+  "new_spec": "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/superpowers/specs/2026-11-17-u230-stream-stop-burst-sync-design.md",
+  "local_links_checked": 66,
+  "simulation_executions": 9,
+  "errors": []
+}

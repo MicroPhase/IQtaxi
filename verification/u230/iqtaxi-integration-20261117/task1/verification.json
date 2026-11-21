@@ -1,0 +1,241 @@
+{
+  "started_at": "2026-11-17T05:57:26.885484+00:00",
+  "commands": [
+    {
+      "name": "final-build-u230-integration",
+      "args": [
+        "cmake",
+        "--build",
+        "build/u230-integration",
+        "-j4"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 2.3294813640095526
+    },
+    {
+      "name": "final-ctest-u230-integration",
+      "args": [
+        "ctest",
+        "--test-dir",
+        "build/u230-integration",
+        "--output-on-failure"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 5.628203961998224
+    },
+    {
+      "name": "final-m300-protocol-u230-integration",
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration/src/example/m300_discovery_protocol_test"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.0050930900033563375
+    },
+    {
+      "name": "final-build-u230-disabled",
+      "args": [
+        "cmake",
+        "--build",
+        "build/u230-disabled",
+        "-j4"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 1.7354888210102217
+    },
+    {
+      "name": "final-ctest-u230-disabled",
+      "args": [
+        "ctest",
+        "--test-dir",
+        "build/u230-disabled",
+        "--output-on-failure"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 5.365346699996735
+    },
+    {
+      "name": "final-m300-protocol-u230-disabled",
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-disabled/src/example/m300_discovery_protocol_test"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.004910242001642473
+    },
+    {
+      "name": "final-device-handles-before",
+      "args": [
+        "fuser",
+        "/dev/v3pcie"
+      ],
+      "returncode": 1,
+      "expected_returncode": 1,
+      "elapsed_s": 0.16595112999493722
+    },
+    {
+      "name": "final-safe-before",
+      "args": [
+        "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/pps-discipline-20261117-093606/final-state"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.0031466469954466447
+    },
+    {
+      "name": "final-board-factory",
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/factory-board-probe"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.0020042459946125746
+    },
+    {
+      "name": "final-safe-after",
+      "args": [
+        "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/pps-discipline-20261117-093606/final-state"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.0027187739906366915
+    },
+    {
+      "name": "final-device-handles-after",
+      "args": [
+        "fuser",
+        "/dev/v3pcie"
+      ],
+      "returncode": 1,
+      "expected_returncode": 1,
+      "elapsed_s": 0.15585639000346418
+    },
+    {
+      "name": "final-ldd",
+      "args": [
+        "ldd",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/factory-board-probe"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.005795449993456714
+    },
+    {
+      "name": "final-off-dynamic",
+      "args": [
+        "readelf",
+        "-d",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-disabled/src/driver/libsdr_driver.so"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.0020349099941086024
+    },
+    {
+      "name": "final-off-symbols",
+      "args": [
+        "nm",
+        "-D",
+        "--undefined-only",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-disabled/src/driver/libsdr_driver.so"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.003483364009298384
+    },
+    {
+      "name": "final-strict-u230_discovery",
+      "args": [
+        "g++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-I.",
+        "-Iinclude",
+        "-I/usr/local/include",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "src/driver/U230/u230_discovery.cpp"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.19771819400193635
+    },
+    {
+      "name": "final-strict-u230_device_impl",
+      "args": [
+        "g++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-I.",
+        "-Iinclude",
+        "-I/usr/local/include",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "src/driver/U230/u230_device_impl.cpp"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.2601931760000298
+    },
+    {
+      "name": "final-strict-u230_device_factory_test",
+      "args": [
+        "g++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-I.",
+        "-Iinclude",
+        "-I/usr/local/include",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "tests/u230_device_factory_test.cpp"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.272812442999566
+    }
+  ],
+  "scope": "Task 1 only; no installation, RF, IQ DMA or bit programming.",
+  "existing_inputs": {
+    "before_count": 499,
+    "changed": [
+      "docs/U230_STATUS.md",
+      "docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md",
+      "docs/superpowers/specs/2026-11-17-u230-iqtaxi-integration-design.md",
+      "README.md",
+      "include/sdr/api/DeviceProfile.hpp",
+      "include/sdr/api/U230ControlDevice.hpp",
+      "src/driver/CMakeLists.txt",
+      "src/driver/U230/u230_control_device.cpp",
+      "src/driver/device.cpp"
+    ],
+    "unexpected_changes": [],
+    "Device_and_streamer_headers_unchanged": true
+  },
+  "fpga_inputs_unchanged": 167,
+  "bit_sha256": "4864f538c7dd4937d916dce3798b08ccdc12e0562401f5bb60d345752af2c646",
+  "prior_runtime_unchanged": true,
+  "git_heads": {
+    "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI": "97c961ed48a89b9ca9169f342cd4157d2290c786",
+    "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr": "d221881db973cfbc601739271c9c7c080c8e74cf"
+  },
+  "artifacts": {
+    "build/u230-integration/src/driver/libsdr_driver.so": "51da9cd044f9781ec573e8a04aac89614e7aa1e40d150c6780ed7313fb267f5f",
+    "build/u230-integration/src/core/libsdr_core.so": "3a44bd60f1d997936cfa75252195a1a4fdbdc0d22fc2c85d74b08750a21086ff",
+    "build/u230-integration/src/driver/u230_device_factory_test": "8fb945252c82c6074ce78172f2b0731b171bc7c7a985329d390893d7acc931c5",
+    "build/u230-disabled/src/driver/libsdr_driver.so": "6a2e89492d03bbb1255da3ed38176a02f0e3b8df6345df92c25d3761b1dd218c",
+    "verification/u230/iqtaxi-integration-20261117/task1/factory-board-probe": "b74dd7ea81927ad1e1ef1cb92c4868e1d82f8daaa5286000c6b158f396d953a8"
+  },
+  "passed": true,
+  "finished_at": "2026-11-17T05:57:43.103133+00:00"
+}

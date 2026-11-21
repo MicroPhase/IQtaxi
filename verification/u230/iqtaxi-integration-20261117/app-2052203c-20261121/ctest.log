@@ -1,0 +1,42 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-app-rx
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-app-rx
+      Start  1: ad9361_noos_context
+ 1/18 Test  #1: ad9361_noos_context ..............   Passed    0.01 sec
+      Start  2: iqtaxi_clock_reference
+ 2/18 Test  #2: iqtaxi_clock_reference ...........   Passed    5.21 sec
+      Start  3: u230_iq_protocol
+ 3/18 Test  #3: u230_iq_protocol .................   Passed    0.00 sec
+      Start  4: u230_rx_streamer
+ 4/18 Test  #4: u230_rx_streamer .................   Passed    0.05 sec
+      Start  5: u230_capture_metadata
+ 5/18 Test  #5: u230_capture_metadata ............   Passed    0.00 sec
+      Start  6: u230_channel_mode
+ 6/18 Test  #6: u230_channel_mode ................   Passed    0.00 sec
+      Start  7: u230_tx_queued_pump
+ 7/18 Test  #7: u230_tx_queued_pump ..............   Passed    0.06 sec
+      Start  8: u230_rx_queued_pump
+ 8/18 Test  #8: u230_rx_queued_pump ..............   Passed    0.00 sec
+      Start  9: u230_stream_lifecycle
+ 9/18 Test  #9: u230_stream_lifecycle ............   Passed    0.00 sec
+      Start 10: u230_rx_dma_pump
+10/18 Test #10: u230_rx_dma_pump .................   Passed    0.04 sec
+      Start 11: u230_control_protocol
+11/18 Test #11: u230_control_protocol ............   Passed    0.00 sec
+      Start 12: u230_device_factory
+12/18 Test #12: u230_device_factory ..............   Passed    0.00 sec
+      Start 13: u230_device_capabilities
+13/18 Test #13: u230_device_capabilities .........   Passed    0.85 sec
+      Start 14: u230_rf_path
+14/18 Test #14: u230_rf_path .....................   Passed    0.00 sec
+      Start 15: u230_ad9361_init
+15/18 Test #15: u230_ad9361_init .................   Passed    0.00 sec
+      Start 16: u230_noos_platform
+16/18 Test #16: u230_noos_platform ...............   Passed    0.00 sec
+      Start 17: u230_ad9361_clock
+17/18 Test #17: u230_ad9361_clock ................   Passed    0.00 sec
+      Start 18: u230_peripheral_control
+18/18 Test #18: u230_peripheral_control ..........   Passed    0.26 sec
+
+100% tests passed, 0 tests failed out of 18
+
+Total Test time (real) =   6.50 sec

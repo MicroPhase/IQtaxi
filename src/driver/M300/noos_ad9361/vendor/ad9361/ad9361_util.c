@@ -125,6 +125,8 @@ int32_t no_os_clk_set_rate(struct ad9361_rf_phy *phy,
 {
 	uint32_t source;
 	int32_t i;
+	int32_t factor_rate;
+	int32_t ret;
 	uint32_t round_rate;
 
 	source = clk_priv->source;
@@ -133,10 +135,14 @@ int32_t no_os_clk_set_rate(struct ad9361_rf_phy *phy,
 		case TX_REFCLK:
 		case RX_REFCLK:
 		case BB_REFCLK:
-			round_rate = ad9361_clk_factor_round_rate(clk_priv, rate,
+			factor_rate = ad9361_clk_factor_round_rate(clk_priv, rate,
 					&phy->clk_refin->rate);
-			ad9361_clk_factor_set_rate(clk_priv, round_rate,
+			if (factor_rate < 0)
+				return factor_rate;
+			ret = ad9361_clk_factor_set_rate(clk_priv, factor_rate,
 						   phy->clk_refin->rate);
+			if (ret < 0)
+				return ret;
 			phy->clks[source]->rate = ad9361_clk_factor_recalc_rate(clk_priv,
 						  phy->clk_refin->rate);
 			break;
@@ -178,10 +184,14 @@ int32_t no_os_clk_set_rate(struct ad9361_rf_phy *phy,
 		case T1_CLK:
 		case CLKTF_CLK:
 		case TX_SAMPL_CLK:
-			round_rate = ad9361_clk_factor_round_rate(clk_priv, rate,
+			factor_rate = ad9361_clk_factor_round_rate(clk_priv, rate,
 					&phy->clks[clk_priv->parent_source]->rate);
-			ad9361_clk_factor_set_rate(clk_priv, round_rate,
+			if (factor_rate < 0)
+				return factor_rate;
+			ret = ad9361_clk_factor_set_rate(clk_priv, factor_rate,
 						   phy->clks[clk_priv->parent_source]->rate);
+			if (ret < 0)
+				return ret;
 			phy->clks[source]->rate = ad9361_clk_factor_recalc_rate(clk_priv,
 						  phy->clks[clk_priv->parent_source]->rate);
 			break;

@@ -1,0 +1,8 @@
+DISCOVERED addr=0 fpga_id=0 build_id=0x2052201e capabilities=0xf
+PASS_FACTORY_ALIAS name=U230 addr='' canonical=0 duplicate=busy
+PASS_FACTORY_ALIAS name=U230 addr='0' canonical=0 duplicate=busy
+PASS_FACTORY_ALIAS name=U230 addr='000' canonical=0 duplicate=busy
+PASS_FACTORY_ALIAS name=U230_PCIE addr='' canonical=0 duplicate=busy
+PASS_FACTORY_ALIAS name=U230_PCIE addr='0' canonical=0 duplicate=busy
+PASS_FACTORY_ALIAS name=U230_PCIE addr='000' canonical=0 duplicate=busy
+PASS_U230_BOARD_FACTORY GET_INFO_only=1 RF_init=0 IQ_DMA=0

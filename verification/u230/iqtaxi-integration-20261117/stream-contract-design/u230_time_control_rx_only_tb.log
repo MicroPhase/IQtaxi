@@ -1,0 +1,4 @@
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/vendor/m300_power/i2c_cfg.v:45: warning: timescale for i2c_cfg inherited from another file.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/rtl/u230_sdr_endpoint.v:1: ...: The inherited timescale is here.
+/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/tb/u230_time_control_tb.sv:6: warning: Instantiating module u230_iq_subsystem with dangling input port 8 (i_ref_clk) floating.
+PASS_U230_TIME_CONTROL snapshots, carries, PPS sources, one-shot/cancel, armed/stream interlocks

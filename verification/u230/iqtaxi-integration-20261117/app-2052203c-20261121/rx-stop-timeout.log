@@ -1,0 +1,30 @@
+
+rx-stop-timeout-1.log
+RX_STOP ETIMEDOUT gen=1 timeout_ms=1 elapsed_us=348 settled=0 status=0x25 queue=0x203
+RX_STOP ETIMEDOUT gen=1 timeout_ms=10 elapsed_us=9934 settled=0 status=0x25 queue=0x203
+PASS_OWNERSHIP_RETAINED dir=0 gen=1
+PASS_RX_STOP_TIMEOUT_RECOVERY gen=1 new_gen=2 exact_terminals=4
+
+rx-stop-timeout-2.log
+RX_STOP ETIMEDOUT gen=3 timeout_ms=1 elapsed_us=426 settled=0 status=0x25 queue=0x203
+RX_STOP ETIMEDOUT gen=3 timeout_ms=10 elapsed_us=9759 settled=0 status=0x25 queue=0x203
+PASS_OWNERSHIP_RETAINED dir=0 gen=3
+PASS_RX_STOP_TIMEOUT_RECOVERY gen=3 new_gen=4 exact_terminals=4
+
+rx-stop-timeout-3.log
+RX_STOP ETIMEDOUT gen=5 timeout_ms=1 elapsed_us=218 settled=0 status=0x25 queue=0x203
+RX_STOP ETIMEDOUT gen=5 timeout_ms=10 elapsed_us=9972 settled=0 status=0x25 queue=0x203
+PASS_OWNERSHIP_RETAINED dir=0 gen=5
+PASS_RX_STOP_TIMEOUT_RECOVERY gen=5 new_gen=6 exact_terminals=4
+
+rx-stop-timeout-4.log
+RX_STOP ETIMEDOUT gen=7 timeout_ms=1 elapsed_us=8 settled=0 status=0x25 queue=0x203
+RX_STOP ETIMEDOUT gen=7 timeout_ms=10 elapsed_us=10000 settled=0 status=0x25 queue=0x203
+PASS_OWNERSHIP_RETAINED dir=0 gen=7
+PASS_RX_STOP_TIMEOUT_RECOVERY gen=7 new_gen=8 exact_terminals=4
+
+rx-stop-timeout-5.log
+RX_STOP ETIMEDOUT gen=9 timeout_ms=1 elapsed_us=762 settled=0 status=0x25 queue=0x203
+RX_STOP ETIMEDOUT gen=9 timeout_ms=10 elapsed_us=9953 settled=0 status=0x25 queue=0x203
+PASS_OWNERSHIP_RETAINED dir=0 gen=9
+PASS_RX_STOP_TIMEOUT_RECOVERY gen=9 new_gen=10 exact_terminals=4

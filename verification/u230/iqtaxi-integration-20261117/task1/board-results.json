@@ -1,0 +1,58 @@
+{
+  "started_at": "2026-11-17T05:51:03.968204+00:00",
+  "ld_library_path": "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration/src/driver:/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration/src/core:/usr/local/lib",
+  "stages": {
+    "board-preflight-handles": {
+      "args": [
+        "fuser",
+        "/dev/v3pcie"
+      ],
+      "returncode": 1,
+      "elapsed_s": 0.18376592600543518
+    },
+    "board-preflight-final-state": {
+      "args": [
+        "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/pps-discipline-20261117-093606/final-state"
+      ],
+      "returncode": 0,
+      "elapsed_s": 0.0031207220017677173
+    },
+    "board-factory": {
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/factory-board-probe"
+      ],
+      "returncode": 0,
+      "elapsed_s": 0.0027041340072173625
+    },
+    "board-postflight-final-state": {
+      "args": [
+        "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/pps-discipline-20261117-093606/final-state"
+      ],
+      "returncode": 0,
+      "elapsed_s": 0.0030265359964687377
+    },
+    "board-postflight-handles": {
+      "args": [
+        "fuser",
+        "/dev/v3pcie"
+      ],
+      "returncode": 1,
+      "elapsed_s": 0.17155009099224117
+    },
+    "runtime-ldd": {
+      "args": [
+        "ldd",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/factory-board-probe"
+      ],
+      "returncode": 0,
+      "elapsed_s": 0.005328700004611164
+    }
+  },
+  "module_srcversion": "DEF45DECA90A920D31BB7B2",
+  "module_sha256": "5d99b3e85b0e7cb7b1ea8cc2ebf71f6cd075623ca4e0e5c788842ea936671673",
+  "read_only_get_info_factory_passed": true,
+  "rf_initialization_executed": false,
+  "iq_dma_executed": false,
+  "bit_programmed": false,
+  "finished_at": "2026-11-17T05:51:04.339925+00:00"
+}

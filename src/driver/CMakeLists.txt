@@ -67,14 +67,47 @@ if(NOT ENABLE_WIN)
         unset(U230_V3PCIE_HAS_MAPPED_DMA CACHE)
         check_cxx_source_compiles("#include <v3pcie.h>
             int main() { fpga_dma_buffer_map(nullptr, 1, 2);
+                fpga_rx_ring_req completion{};
+                fpga_rx_ring_setup(nullptr, 1, 8, 262144);
+                fpga_rx_ring_submit(nullptr, 0, 65536);
+                fpga_rx_ring_reap(nullptr, &completion, 1);
+                fpga_rx_ring_buffer(nullptr, 0);
+                fpga_rx_ring_close(nullptr);
+                fpga_tx_ring_setup(nullptr, 1, 8, 262144);
+                fpga_tx_ring_submit(nullptr, 0, 65536);
+                fpga_tx_ring_reap(nullptr, &completion, 1);
+                fpga_tx_ring_buffer(nullptr, 0);
+                fpga_tx_ring_close(nullptr);
                 return fpga_dma_ch_mapped(nullptr, 1, 2, 4, 1); }"
             U230_V3PCIE_HAS_MAPPED_DMA)
+        unset(U230_V3PCIE_HAS_CANCEL CACHE)
+        check_cxx_source_compiles("#include <v3pcie.h>
+            int main() { fpga_ring_cancel_req r{};
+                fpga_ring_cancel_query(nullptr, 0, &r);
+                return fpga_ring_cancel_all(nullptr, 0, 1, 1, &r); }"
+            U230_V3PCIE_HAS_CANCEL)
+        unset(U230_V3PCIE_HAS_RX_STOP CACHE)
+        check_cxx_source_compiles("#include <v3pcie.h>
+            int main() { fpga_ring_cancel_req r{};
+                fpga_rx_ring_stop_query(nullptr, &r);
+                return fpga_rx_ring_stop(nullptr, 1, 1, &r); }"
+            U230_V3PCIE_HAS_RX_STOP)
         cmake_pop_check_state()
+        if(U230_V3PCIE_HAS_RX_STOP)
+            target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_RX_STOP=1)
+        endif()
+        if(U230_V3PCIE_HAS_CANCEL)
+            target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_CANCEL=1)
+        endif()
         if(NOT U230_V3PCIE_HAS_MAPPED_DMA)
-            message(FATAL_ERROR "U230 IQ requires current v3pcie headers/library with mapped DMA. Set V3PCIE_INCLUDE_DIR and V3PCIE_LIBRARY to matching builds from the PCIe driver repository.")
+            message(FATAL_ERROR "U230 IQ requires current v3pcie headers/library with mapped DMA and independent queued RX/TX ABI v1. Set V3PCIE_INCLUDE_DIR and V3PCIE_LIBRARY to matching builds from the PCIe driver repository.")
         endif()
         target_include_directories(sdr_driver PRIVATE ${V3PCIE_INCLUDE_DIR})
-        target_link_libraries(sdr_driver PRIVATE ${V3PCIE_LIBRARY})
+        # Build-tree consumers must resolve the same libv3pcie used by the ABI
+        # checks, even if the system linker cache has an older library.
+        target_link_libraries(sdr_driver PRIVATE ${V3PCIE_LIBRARY}
+            INTERFACE "$<BUILD_INTERFACE:${V3PCIE_LIBRARY}>")
+        target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_PCIE=1)
     endif()
     enable_testing()
     find_package(Threads REQUIRED)
@@ -93,6 +126,30 @@ if(NOT ENABLE_WIN)
     add_executable(u230_iq_protocol_test ../../tests/u230_iq_protocol_test.cpp)
     add_test(NAME u230_iq_protocol COMMAND u230_iq_protocol_test)
 
+    add_executable(u230_rx_streamer_test ../../tests/u230_rx_streamer_test.cpp U230/u230_rx_streamer.cpp)
+    target_include_directories(u230_rx_streamer_test PRIVATE ${SDR_INCLUDE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(u230_rx_streamer_test PRIVATE Threads::Threads)
+    add_test(NAME u230_rx_streamer COMMAND u230_rx_streamer_test)
+    set_tests_properties(u230_rx_streamer PROPERTIES TIMEOUT 15)
+
+    add_executable(u230_capture_metadata_test ../../tests/u230_capture_metadata_test.cpp)
+    add_test(NAME u230_capture_metadata COMMAND u230_capture_metadata_test)
+
+    add_executable(u230_channel_mode_test ../../tests/u230_channel_mode_test.cpp)
+    add_test(NAME u230_channel_mode COMMAND u230_channel_mode_test)
+    add_executable(u230_tx_queued_pump_test ../../tests/u230_tx_queued_pump_test.cpp)
+    target_include_directories(u230_tx_queued_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
+    target_compile_options(u230_tx_queued_pump_test PRIVATE -UNDEBUG)
+    add_test(NAME u230_tx_queued_pump COMMAND u230_tx_queued_pump_test)
+    add_executable(u230_rx_queued_pump_test ../../tests/u230_rx_queued_pump_test.cpp)
+    target_include_directories(u230_rx_queued_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
+    target_link_libraries(u230_rx_queued_pump_test PRIVATE Threads::Threads)
+    add_test(NAME u230_rx_queued_pump COMMAND u230_rx_queued_pump_test)
+    add_executable(u230_stream_lifecycle_test ../../tests/u230_stream_lifecycle_test.cpp)
+    target_include_directories(u230_stream_lifecycle_test PRIVATE ${SDR_INCLUDE_DIR}/include)
+    target_link_libraries(u230_stream_lifecycle_test PRIVATE Threads::Threads)
+    add_test(NAME u230_stream_lifecycle COMMAND u230_stream_lifecycle_test)
+    set_tests_properties(u230_stream_lifecycle PROPERTIES TIMEOUT 15)
     add_executable(u230_rx_dma_pump_test ../../tests/u230_rx_dma_pump_test.cpp)
     target_include_directories(u230_rx_dma_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
     target_link_libraries(u230_rx_dma_pump_test PRIVATE Threads::Threads)
@@ -102,7 +159,35 @@ if(NOT ENABLE_WIN)
     target_include_directories(u230_control_protocol_test PRIVATE ${SDR_INCLUDE_DIR})
     add_test(NAME u230_control_protocol COMMAND u230_control_protocol_test)
 
+    add_executable(u230_device_factory_test ../../tests/u230_device_factory_test.cpp)
+    target_link_libraries(u230_device_factory_test PRIVATE sdr_driver)
+    target_compile_definitions(u230_device_factory_test PRIVATE
+        IQTAXI_TEST_U230_ENABLED=$<BOOL:${ENABLE_U230_PCIE}>)
     if(ENABLE_U230_PCIE)
+        target_include_directories(u230_device_factory_test PRIVATE ${V3PCIE_INCLUDE_DIR})
+    endif()
+    set_target_properties(u230_device_factory_test PROPERTIES ENABLE_EXPORTS ON)
+    add_test(NAME u230_device_factory COMMAND u230_device_factory_test)
+    set_tests_properties(u230_device_factory PROPERTIES
+        TIMEOUT 20
+        ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
+
+    if(ENABLE_U230_PCIE)
+        add_executable(u230_device_capabilities_test ../../tests/u230_device_capabilities_test.cpp)
+        if(U230_V3PCIE_HAS_RX_STOP)
+            target_compile_definitions(u230_device_capabilities_test PRIVATE IQTAXI_TEST_U230_RX_STOP)
+        endif()
+        target_include_directories(u230_device_capabilities_test PRIVATE ${V3PCIE_INCLUDE_DIR})
+        target_link_libraries(u230_device_capabilities_test PRIVATE sdr_driver Threads::Threads)
+        set_target_properties(u230_device_capabilities_test PROPERTIES ENABLE_EXPORTS ON)
+        add_test(NAME u230_device_capabilities COMMAND u230_device_capabilities_test)
+        set_tests_properties(u230_device_capabilities PROPERTIES TIMEOUT 20
+            ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
+        add_executable(u230_rf_path_test ../../tests/u230_rf_path_test.cpp)
+        target_include_directories(u230_rf_path_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(u230_rf_path_test PRIVATE sdr_driver)
+        add_test(NAME u230_rf_path COMMAND u230_rf_path_test)
+
         add_executable(u230_ad9361_init_test ../../tests/u230_ad9361_init_test.cpp)
         target_include_directories(u230_ad9361_init_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_link_libraries(u230_ad9361_init_test PRIVATE sdr_driver)
@@ -112,7 +197,11 @@ if(NOT ENABLE_WIN)
         target_include_directories(u230_noos_platform_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_link_libraries(u230_noos_platform_test PRIVATE sdr_driver)
         add_test(NAME u230_noos_platform COMMAND u230_noos_platform_test)
-        set_tests_properties(u230_ad9361_init u230_noos_platform PROPERTIES
+        add_executable(u230_ad9361_clock_test ../../tests/u230_ad9361_clock_test.c)
+        target_link_libraries(u230_ad9361_clock_test PRIVATE sdr_driver)
+        set_target_properties(u230_ad9361_clock_test PROPERTIES ENABLE_EXPORTS ON)
+        add_test(NAME u230_ad9361_clock COMMAND u230_ad9361_clock_test)
+        set_tests_properties(u230_rf_path u230_ad9361_init u230_noos_platform u230_ad9361_clock PROPERTIES
             ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
 
         # Real U230 implementation, with v3pcie symbols supplied only by the test.
@@ -120,6 +209,9 @@ if(NOT ENABLE_WIN)
             ../../tests/u230_peripheral_control_test.cpp
             U230/u230_control_device.cpp)
         target_compile_definitions(u230_peripheral_control_test PRIVATE U230_CONTROL_ONLY_TEST)
+        if(U230_V3PCIE_HAS_CANCEL)
+            target_compile_definitions(u230_peripheral_control_test PRIVATE IQTAXI_HAS_U230_CANCEL=1)
+        endif()
         target_include_directories(u230_peripheral_control_test PRIVATE
             ${SDR_INCLUDE_DIR}/include ${V3PCIE_INCLUDE_DIR})
         target_link_libraries(u230_peripheral_control_test PRIVATE Threads::Threads)
@@ -168,6 +260,7 @@ else()
             PATTERN "*.h"
             PATTERN "u230_noos_platform.hpp" EXCLUDE
             PATTERN "u230_ad9361_controller.hpp" EXCLUDE
+            PATTERN "u230_rf_path.hpp" EXCLUDE
             PATTERN "u230_ad9361_defaults.h" EXCLUDE)
     install(CODE "
         set(_iqtaxi_include \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_INCLUDEDIR}/iq_taxi/include\")

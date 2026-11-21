@@ -1,0 +1,18 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task3
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task3
+    Start 12: u230_device_capabilities
+1/1 Test #12: u230_device_capabilities .........***Failed    0.29 sec
+RX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+RX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+TX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+TX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+busy/pending/error v1/v2 hardware allowed RF change
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.29 sec
+
+The following tests FAILED:
+	 12 - u230_device_capabilities (Failed)
+Errors while running CTest

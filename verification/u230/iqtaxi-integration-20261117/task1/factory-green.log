@@ -1,0 +1,8 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration
+    Start 10: u230_device_factory
+1/1 Test #10: u230_device_factory ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.00 sec

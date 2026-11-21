@@ -1,0 +1,161 @@
+{
+  "started_at": "2026-11-17T06:38:51.628768+00:00",
+  "passed": false,
+  "commands": [
+    {
+      "name": "final-build-u230-task2",
+      "args": [
+        "cmake",
+        "--build",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2",
+        "-j8"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 2.577
+    },
+    {
+      "name": "final-tests-u230-task2",
+      "args": [
+        "ctest",
+        "--test-dir",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2",
+        "--output-on-failure"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 6.501
+    },
+    {
+      "name": "final-m300-u230-task2",
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2/src/example/m300_discovery_protocol_test"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.005
+    },
+    {
+      "name": "final-build-u230-task2-disabled",
+      "args": [
+        "cmake",
+        "--build",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2-disabled",
+        "-j8"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.566
+    },
+    {
+      "name": "final-tests-u230-task2-disabled",
+      "args": [
+        "ctest",
+        "--test-dir",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2-disabled",
+        "--output-on-failure"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 5.339
+    },
+    {
+      "name": "final-m300-u230-task2-disabled",
+      "args": [
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2-disabled/src/example/m300_discovery_protocol_test"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "final-repeat-capabilities",
+      "args": [
+        "ctest",
+        "--test-dir",
+        "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2",
+        "-R",
+        "^u230_device_capabilities$",
+        "--repeat",
+        "until-fail:10",
+        "--output-on-failure"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 8.593
+    },
+    {
+      "name": "final-strict-u230_device_impl",
+      "args": [
+        "c++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-D__STDC_VERSION__=199901L",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "-I.",
+        "-Iinclude",
+        "-Isrc/driver",
+        "-Isrc/driver/M300/noos_ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/no_os",
+        "-I/usr/local/include",
+        "src/driver/U230/u230_device_impl.cpp"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.36
+    },
+    {
+      "name": "final-strict-u230_device_capabilities",
+      "args": [
+        "c++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-D__STDC_VERSION__=199901L",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "-I.",
+        "-Iinclude",
+        "-Isrc/driver",
+        "-Isrc/driver/M300/noos_ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/no_os",
+        "-I/usr/local/include",
+        "src/driver/U230/u230_device_capabilities.cpp"
+      ],
+      "returncode": 0,
+      "expected_returncode": 0,
+      "elapsed_s": 0.306
+    },
+    {
+      "name": "final-strict-u230_ad9361_controller",
+      "args": [
+        "c++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsyntax-only",
+        "-D__STDC_VERSION__=199901L",
+        "-DIQTAXI_TEST_U230_ENABLED=1",
+        "-I.",
+        "-Iinclude",
+        "-Isrc/driver",
+        "-Isrc/driver/M300/noos_ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/ad9361",
+        "-Isrc/driver/M300/noos_ad9361/vendor/no_os",
+        "-I/usr/local/include",
+        "src/driver/U230/u230_ad9361_controller.cpp"
+      ],
+      "returncode": 1,
+      "expected_returncode": 0,
+      "elapsed_s": 0.278
+    }
+  ],
+  "scope": "Task2 host RF/time/reference; no IQ DMA/RF enable, FPGA/driver/system install or commits."
+}

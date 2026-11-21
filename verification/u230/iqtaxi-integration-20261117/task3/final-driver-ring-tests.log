@@ -1,0 +1,3 @@
+PASS_RX_RING_STATE ownership, stale tag, short/error, duplicate completion/release
+PASS_RX_RING_API distinct mappings, busy/timeout retention, complete close, mmap failure cleanup
+PASS_TX_RING_API independent directions, mmap namespaces, timeout ownership

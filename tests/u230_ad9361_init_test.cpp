@@ -26,6 +26,23 @@ int main() {
     opts={}; opts.reference_clk_hz=0;
     try{c.initialize(opts);throw std::logic_error("zero ref accepted");}catch(const std::invalid_argument&){}
     check(calls==0,"invalid reference caused IO");
+    sdr::api::U230RfStreamOptions rf;
+    bool rejected=false;
+    try { c.configure_rf_stream(rf); }
+    catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,"RF configure before init accepted");
+    for(unsigned n=0;n<4;++n) {
+        rf={};
+        if(n==0)rf.rx_port=3;
+        if(n==1)rf.tx_port=2;
+        if(n==2)rf.rx_gain_db[1]=78;
+        if(n==3)rf.tx_attenuation_mdB[1]=1;
+        rejected=false;
+        try { c.configure_rf_stream(rf); }
+        catch(const std::invalid_argument&) { rejected=true; }
+        check(rejected,"invalid RF options accepted");
+    }
+    check(calls==0,"uninitialized RF configure caused IO");
     opts={};
     for(unsigned n=0;n<2;++n) {
         try{c.initialize(opts);throw std::logic_error("transport failure accepted");}

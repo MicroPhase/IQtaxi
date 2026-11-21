@@ -2251,9 +2251,26 @@ static int32_t ad9361_gc_update(struct ad9361_rf_phy *phy)
 	uint32_t clkrf;
 	uint32_t reg, delay_lna, settling_delay, dec_pow_meas_dur;
 	int32_t ret;
-	uint32_t fir_div;
+	uint32_t fir_div = 0;
+	uint32_t rx_sample_rate;
 
 	clkrf = clk_get_rate(phy, phy->ref_clk_scale[CLKRF_CLK]);
+	/* A failed clock readback can leave zero or invalid AGC divisors. */
+	if (clkrf < 500U)
+		return -EINVAL;
+	if (phy->agc_mode[0] == RF_GAIN_FASTATTACK_AGC ||
+	    phy->agc_mode[1] == RF_GAIN_FASTATTACK_AGC) {
+		dec_pow_meas_dur =
+			phy->pdata->gain_ctrl.f_agc_dec_pow_measuremnt_duration;
+	} else {
+		rx_sample_rate = clk_get_rate(phy, phy->ref_clk_scale[RX_SAMPL_CLK]);
+		if (!rx_sample_rate)
+			return -EINVAL;
+		fir_div = NO_OS_DIV_ROUND_CLOSEST(clkrf, rx_sample_rate);
+		dec_pow_meas_dur = phy->pdata->gain_ctrl.dec_pow_measuremnt_duration;
+		if (!fir_div || !dec_pow_meas_dur)
+			return -EINVAL;
+	}
 	delay_lna = phy->pdata->elna_ctrl.settling_delay_ns;
 
 	/*
@@ -2298,19 +2315,8 @@ static int32_t ad9361_gc_update(struct ad9361_rf_phy *phy)
 	reg = NO_OS_DIV_ROUND_CLOSEST(reg, 2000UL);
 	reg = no_os_clamp_t(uint32_t, reg, 0U, 131071UL);
 
-	if (phy->agc_mode[0] == RF_GAIN_FASTATTACK_AGC ||
-	    phy->agc_mode[1] == RF_GAIN_FASTATTACK_AGC) {
-		dec_pow_meas_dur =
-			phy->pdata->gain_ctrl.f_agc_dec_pow_measuremnt_duration;
-	} else {
-		fir_div = NO_OS_DIV_ROUND_CLOSEST(clkrf,
-						  clk_get_rate(phy, phy->ref_clk_scale[RX_SAMPL_CLK]));
-		dec_pow_meas_dur = phy->pdata->gain_ctrl.dec_pow_measuremnt_duration;
-
-		if (((reg * 2 / fir_div) / dec_pow_meas_dur) < 2) {
-			dec_pow_meas_dur = reg / fir_div;
-		}
-	}
+	if (fir_div && (((reg * 2 / fir_div) / dec_pow_meas_dur) < 2))
+		dec_pow_meas_dur = reg / fir_div;
 
 	/* Power Measurement Duration */
 	ad9361_spi_writef(spi, REG_DEC_POWER_MEASURE_DURATION_0,
@@ -4387,6 +4393,8 @@ static int32_t ad9361_bb_clk_change_handler(struct ad9361_rf_phy *phy)
 	int32_t ret;
 
 	ret = ad9361_gc_update(phy);
+	if (ret < 0)
+		return ret;
 	ret |= ad9361_rssi_setup(phy, &phy->pdata->rssi_ctrl, true);
 	ret |= ad9361_auxadc_setup(phy, &phy->pdata->auxadc_ctrl,
 				   clk_get_rate(phy, phy->ref_clk_scale[BBPLL_CLK]));
@@ -6480,6 +6488,10 @@ int32_t ad9361_clk_factor_round_rate(struct refclk_scale *clk_priv,
 {
 	int32_t ret;
 
+	/* Failed register reads can leave the cached parent clock at zero. */
+	if (!rate || !*prate)
+		return -EINVAL;
+
 	if (rate >= *prate) {
 		clk_priv->mult = NO_OS_DIV_ROUND_CLOSEST(rate, *prate);
 		clk_priv->div = 1;
@@ -6511,6 +6523,9 @@ int32_t ad9361_clk_factor_round_rate(struct refclk_scale *clk_priv,
 int32_t ad9361_clk_factor_set_rate(struct refclk_scale *clk_priv, uint32_t rate,
 				   uint32_t parent_rate)
 {
+	if (!rate || !parent_rate)
+		return -EINVAL;
+
 	dev_dbg(&clk_priv->spi->dev, "%s: Rate %"PRIu32" Hz Parent Rate %"PRIu32" Hz",
 		__func__, rate, parent_rate);
 

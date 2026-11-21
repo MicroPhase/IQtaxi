@@ -1,0 +1,106 @@
+[  3%] Built target u230_tx_queued_pump_test
+[  3%] Built target u230_capture_metadata_test
+[  4%] Built target u230_rx_queued_pump_test
+[  4%] Built target u230_iq_protocol_test
+[  5%] Built target iqtaxi_clock_reference_test
+[  6%] Built target u230_channel_mode_test
+[  8%] Built target u230_stream_lifecycle_test
+[ 11%] Built target sdr_core
+[ 17%] Built target u230_rx_dma_pump_test
+[ 17%] Built target u230_control_protocol_test
+[ 17%] Built target ANTSDRUtil
+[ 17%] Built target u230_peripheral_control_test
+[ 21%] Built target iqtaxi_firmware_update_gui
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_impl.cpp.o
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_capabilities.cpp.o
+[ 23%] Linking CXX shared library libsdr_driver.so
+[ 41%] Built target sdr_driver
+[ 43%] Linking CXX executable e100_full_duplex_test
+[ 43%] Linking CXX executable u230_noos_platform_test
+[ 43%] Building CXX object src/driver/CMakeFiles/u230_device_capabilities_test.dir/__/__/tests/u230_device_capabilities_test.cpp.o
+[ 44%] Linking CXX executable u230_rf_path_test
+[ 43%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[ 44%] Linking CXX executable e100_test
+[ 44%] Linking CXX executable ad9361_noos_context_test
+[ 45%] Linking CXX executable u230_ad9361_init_test
+[ 45%] Built target ad9361_noos_context_test
+[ 45%] Built target u230_ad9361_init_test
+[ 47%] Built target u230_noos_platform_test
+[ 47%] Built target u230_rf_path_test
+[ 48%] Built target e100_full_duplex_test
+[ 50%] Linking CXX executable e100_tx_harmonic_test
+[ 50%] Built target e100_test
+[ 51%] Linking CXX executable e100_record_iq_test
+[ 51%] Linking CXX executable e100_replay_iq_test
+[ 51%] Linking CXX executable e100_control_stress_test
+[ 51%] Linking CXX executable e100_rate_switch_probe
+[ 51%] Linking CXX executable e200_iq_example
+[ 52%] Built target e100_record_iq_test
+[ 53%] Built target e100_rate_switch_probe
+[ 54%] Linking CXX executable e200_dual_rx_capture
+[ 55%] Built target e100_replay_iq_test
+[ 55%] Linking CXX executable e200_record_iq_test
+[ 55%] Built target e100_control_stress_test
+[ 56%] Linking CXX executable e200_replay_iq_test
+[ 56%] Built target e100_tx_harmonic_test
+[ 57%] Linking CXX executable e206_iq_example
+[ 59%] Linking CXX executable e206_record_iq_test
+[ 59%] Built target e200_iq_example
+[ 60%] Linking CXX executable e206_replay_iq_test
+[ 60%] Built target e200_dual_rx_capture
+[ 61%] Built target e200_record_iq_test
+[ 62%] Linking CXX executable m300_xdma_smoke
+[ 62%] Built target e206_iq_example
+[ 63%] Linking CXX executable m300_discovery_probe
+[ 64%] Built target e200_replay_iq_test
+[ 64%] Built target e206_record_iq_test
+[ 65%] Linking CXX executable m300_discovery_protocol_test
+[ 65%] Linking CXX executable m300_iqtaxi_tx_example
+[ 66%] Linking CXX executable m300_iqtaxi_rx_example
+[ 66%] Built target e206_replay_iq_test
+[ 67%] Linking CXX executable m300_iqtaxi_2r2t_test
+[ 67%] Built target m300_xdma_smoke
+[ 67%] Linking CXX executable m300_rx_iq_probe
+[ 68%] Built target m300_discovery_protocol_test
+[ 68%] Built target m300_discovery_probe
+[ 68%] Built target m300_iqtaxi_rx_example
+[ 69%] Built target m300_iqtaxi_tx_example
+[ 70%] Linking CXX executable m300_rx_stream_probe
+[ 71%] Linking CXX executable m300_tx_iq_probe
+[ 71%] Linking CXX executable m300_ad9361_spi_probe
+[ 71%] Linking CXX executable m300_ad9361_init_probe
+[ 71%] Built target m300_iqtaxi_2r2t_test
+[ 71%] Linking CXX executable m300_ad9361_status_probe
+[ 72%] Built target m300_rx_iq_probe
+[ 73%] Built target m300_rx_stream_probe
+[ 74%] Built target m300_ad9361_init_probe
+[ 75%] Linking CXX executable m300_flash_update
+[ 76%] Built target m300_ad9361_spi_probe
+[ 76%] Built target m300_tx_iq_probe
+[ 77%] Linking CXX executable u230_tx_duplex
+[ 78%] Linking CXX executable u230_rf_stream
+[ 79%] Linking CXX executable u230_rx_capture
+[ 79%] Linking CXX executable u230_rx_stream
+[ 80%] Built target m300_ad9361_status_probe
+[ 81%] Linking CXX executable u230_ad9361_init
+[ 81%] Built target m300_flash_update
+[ 81%] Built target u230_rf_stream
+[ 81%] Built target u230_tx_duplex
+[ 82%] Built target u230_rx_stream
+[ 83%] Linking CXX executable u230_reference
+[ 83%] Linking CXX executable u230_ctrl_smoke
+[ 83%] Linking CXX executable u230_peripheral_smoke
+[ 83%] Built target u230_rx_capture
+[ 84%] Linking CXX executable e100_gui
+[ 85%] Linking CXX executable m300_iq_gui
+[ 86%] Built target u230_ad9361_init
+[ 87%] Built target u230_ctrl_smoke
+[ 88%] Built target u230_reference
+[ 89%] Built target u230_peripheral_smoke
+[ 90%] Linking CXX executable u230_device_factory_test
+[ 94%] Built target e100_gui
+[ 98%] Built target m300_iq_gui
+[ 98%] Built target u230_device_factory_test
+[100%] Linking CXX executable u230_device_capabilities_test
+[100%] Built target u230_device_capabilities_test

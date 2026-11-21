@@ -1,0 +1,57 @@
+
+duplex-1-both.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_DUPLEX_STOP mask=1 order=both round=1 rx_packets=10542 rx_dma=42 rx_last=85752847369 tx_packets=5920 tx_dma=25 tx_last=85754276929 checked=4608827 delay=13 survivor_target=0
+PASS_DUPLEX_STOP mask=1 order=both round=2 rx_packets=10681 rx_dma=42 rx_last=85780572599 tx_packets=6176 tx_dma=26 tx_last=85782121499 checked=4750607 delay=13 survivor_target=0
+
+duplex-1-rx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_PEER_REOPEN mask=1 order=rx-first round=1 old_checked=4679207 reopened_checked=4622640
+PASS_DUPLEX_STOP mask=1 order=rx-first round=1 rx_packets=4532 rx_dma=18 rx_last=85820910164 tx_packets=20256 tx_dma=81 tx_last=85825967569 checked=4622640 delay=13 survivor_target=85821622129
+PASS_PEER_REOPEN mask=1 order=rx-first round=2 old_checked=4611887 reopened_checked=4491060
+PASS_DUPLEX_STOP mask=1 order=rx-first round=2 rx_packets=4403 rx_dma=18 rx_last=85862944591 tx_packets=20000 tx_dma=80 tx_last=85867976888 checked=4491060 delay=13 survivor_target=85863528176
+
+duplex-1-tx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=1 physical_pair=RX1/TX1
+PASS_PEER_REOPEN mask=1 order=tx-first round=1 old_checked=6299520 reopened_checked=6299520
+PASS_DUPLEX_STOP mask=1 order=tx-first round=1 rx_packets=26187 rx_dma=103 rx_last=85910885494 tx_packets=6176 tx_dma=26 tx_last=85909814082 checked=6299520 delay=13 survivor_target=85910394529
+PASS_PEER_REOPEN mask=1 order=tx-first round=2 old_checked=6038400 reopened_checked=6299520
+PASS_DUPLEX_STOP mask=1 order=tx-first round=2 rx_packets=25950 rx_dma=102 rx_last=85952826058 tx_packets=6176 tx_dma=26 tx_last=85951727141 checked=6299520 delay=13 survivor_target=85952375929
+
+duplex-2-both.log
+TX_DUPLEX BUILD_ID=2052203c mask=2 physical_pair=RX2/TX2
+PASS_DUPLEX_STOP mask=2 order=both round=1 rx_packets=10617 rx_dma=42 rx_last=85981021496 tx_packets=6176 tx_dma=26 tx_last=85982635676 checked=4685327 delay=13 survivor_target=0
+PASS_DUPLEX_STOP mask=2 order=both round=2 rx_packets=10589 rx_dma=42 rx_last=86008840549 tx_packets=5920 tx_dma=25 tx_last=86010222169 checked=4656767 delay=13 survivor_target=0
+
+duplex-2-rx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=2 physical_pair=RX2/TX2
+PASS_PEER_REOPEN mask=2 order=rx-first round=1 old_checked=4610867 reopened_checked=4481880
+PASS_DUPLEX_STOP mask=2 order=rx-first round=1 rx_packets=4394 rx_dma=18 rx_last=86048276232 tx_packets=20000 tx_dma=80 tx_last=86053358184 checked=4481880 delay=13 survivor_target=86048913183
+PASS_PEER_REOPEN mask=2 order=rx-first round=2 old_checked=4689407 reopened_checked=4639980
+PASS_DUPLEX_STOP mask=2 order=rx-first round=2 rx_packets=4549 rx_dma=18 rx_last=86090569014 tx_packets=20256 tx_dma=81 tx_last=86095562958 checked=4639980 delay=13 survivor_target=86091300947
+
+duplex-2-tx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=2 physical_pair=RX2/TX2
+PASS_PEER_REOPEN mask=2 order=tx-first round=1 old_checked=6038400 reopened_checked=6038400
+PASS_DUPLEX_STOP mask=2 order=tx-first round=1 rx_packets=25692 rx_dma=101 rx_last=86138971011 tx_packets=5920 tx_dma=25 tx_last=86137826323 checked=6038400 delay=13 survivor_target=86138436019
+PASS_PEER_REOPEN mask=2 order=tx-first round=2 old_checked=6038400 reopened_checked=6038400
+PASS_DUPLEX_STOP mask=2 order=tx-first round=2 rx_packets=25895 rx_dma=102 rx_last=86180876714 tx_packets=5920 tx_dma=25 tx_last=86179806718 checked=6038400 delay=13 survivor_target=86180380519
+
+duplex-3-both.log
+TX_DUPLEX BUILD_ID=2052203c mask=3 physical_pair=RX1+RX2/TX1+TX2
+PASS_DUPLEX_STOP mask=3 order=both round=1 rx_packets=16700 rx_dma=66 rx_last=85553084886 tx_packets=6176 tx_dma=26 tx_last=85553861646 checked=2372987 delay=13 survivor_target=0
+PASS_DUPLEX_STOP mask=3 order=both round=2 rx_packets=16730 rx_dma=66 rx_last=85577795818 tx_packets=6176 tx_dma=26 tx_last=85578557278 checked=2388287 delay=13 survivor_target=0
+
+duplex-3-rx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=3 physical_pair=RX1+RX2/TX1+TX2
+PASS_PEER_REOPEN mask=3 order=rx-first round=1 old_checked=2410217 reopened_checked=2281230
+PASS_DUPLEX_STOP mask=3 order=rx-first round=1 rx_packets=4473 rx_dma=18 rx_last=85611699964 tx_packets=29728 tx_dma=118 tx_last=85615887785 checked=2281230 delay=13 survivor_target=85612103357
+PASS_PEER_REOPEN mask=3 order=rx-first round=2 old_checked=2401547 reopened_checked=2285310
+PASS_DUPLEX_STOP mask=3 order=rx-first round=2 rx_packets=4481 rx_dma=18 rx_last=85648389450 tx_packets=29472 tx_dma=117 tx_last=85652484874 checked=2285310 delay=13 survivor_target=85648769317
+
+duplex-3-tx-first.log
+TX_DUPLEX BUILD_ID=2052203c mask=3 physical_pair=RX1+RX2/TX1+TX2
+PASS_PEER_REOPEN mask=3 order=tx-first round=1 old_checked=3149760 reopened_checked=3019200
+PASS_DUPLEX_STOP mask=3 order=tx-first round=1 rx_packets=38229 rx_dma=150 rx_last=85689466618 tx_packets=5920 tx_dma=25 tx_last=85688886956 checked=3019200 delay=13 survivor_target=85689257287
+PASS_PEER_REOPEN mask=3 order=tx-first round=2 old_checked=3149760 reopened_checked=3149760
+PASS_DUPLEX_STOP mask=3 order=tx-first round=2 rx_packets=38494 rx_dma=151 rx_last=85724561912 tx_packets=6176 tx_dma=26 tx_last=85723969937 checked=3149760 delay=13 survivor_target=85724350682

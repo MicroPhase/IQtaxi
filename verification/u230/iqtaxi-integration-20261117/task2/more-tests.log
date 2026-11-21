@@ -1,0 +1,20 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+    Start 10: u230_device_factory
+1/2 Test #10: u230_device_factory ..............   Passed    0.00 sec
+    Start 11: u230_device_capabilities
+2/2 Test #11: u230_device_capabilities .........***Failed    0.29 sec
+RX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+RX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+TX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+TX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+legacy immediate timestamp/tick mapping
+
+
+50% tests passed, 1 tests failed out of 2
+
+Total Test time (real) =   0.29 sec
+
+The following tests FAILED:
+	 11 - u230_device_capabilities (Failed)
+Errors while running CTest

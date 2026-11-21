@@ -1,0 +1,19 @@
+{
+  "u230-integration": {
+    "depends_on_libv3pcie": true,
+    "undefined_fpga_symbols": 16
+  },
+  "u230-disabled": {
+    "depends_on_libv3pcie": false,
+    "undefined_fpga_symbols": 0
+  },
+  "src/driver/U230/u230_discovery.cpp": {
+    "strict_compile_returncode": 0
+  },
+  "src/driver/U230/u230_device_impl.cpp": {
+    "strict_compile_returncode": 0
+  },
+  "tests/u230_device_factory_test.cpp": {
+    "strict_compile_returncode": 0
+  }
+}

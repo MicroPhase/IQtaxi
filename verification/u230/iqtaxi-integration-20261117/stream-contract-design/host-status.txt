@@ -1,0 +1,51 @@
+ M README.md
+ M include/sdr/api/DeviceProfile.hpp
+ M include/sdr/api/U230Ad9361.hpp
+ M include/sdr/api/U230ControlDevice.hpp
+ M include/sdr/api/U230RxStream.hpp
+ M src/driver/CMakeLists.txt
+ M src/driver/U230/u230_ad9361_controller.cpp
+ M src/driver/U230/u230_ad9361_controller.hpp
+ M src/driver/U230/u230_control_device.cpp
+ M src/driver/U230/u230_rx_dma_pump.hpp
+ M src/driver/device.cpp
+ M src/example/CMakeLists.txt
+ M src/example/u230/u230_rx_stream.cpp
+ M tests/u230_ad9361_init_test.cpp
+ M tests/u230_peripheral_control_test.cpp
+ M tests/u230_rx_dma_pump_test.cpp
+?? docs/U230_CAPABILITIES.md
+?? docs/U230_DEVICE.md
+?? docs/U230_RF_STREAM.md
+?? docs/U230_STATUS.md
+?? docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md
+?? docs/superpowers/specs/
+?? include/sdr/api/DeviceCapabilities.hpp
+?? include/sdr/api/U230Reference.hpp
+?? include/sdr/api/U230StreamCapabilities.hpp
+?? include/sdr/api/U230Time.hpp
+?? include/sdr/api/U230TxStream.hpp
+?? src/driver/U230/u230_channel_mode.hpp
+?? src/driver/U230/u230_device_capabilities.cpp
+?? src/driver/U230/u230_device_capabilities.hpp
+?? src/driver/U230/u230_device_impl.cpp
+?? src/driver/U230/u230_device_impl.hpp
+?? src/driver/U230/u230_discovery.cpp
+?? src/driver/U230/u230_discovery.hpp
+?? src/driver/U230/u230_rf_path.hpp
+?? src/driver/U230/u230_stream_capabilities.hpp
+?? src/driver/U230/u230_tx_dma_pump.hpp
+?? src/example/u230/u230_capture_metadata.hpp
+?? src/example/u230/u230_reference.cpp
+?? src/example/u230/u230_rf_stream.cpp
+?? src/example/u230/u230_tx_duplex.cpp
+?? tests/support/
+?? tests/u230_capture_metadata_test.cpp
+?? tests/u230_channel_mode_test.cpp
+?? tests/u230_device_capabilities_test.cpp
+?? tests/u230_device_factory_test.cpp
+?? tests/u230_rf_path_test.cpp
+?? tests/u230_rx_queued_pump_test.cpp
+?? tests/u230_stream_lifecycle_test.cpp
+?? tests/u230_tx_queued_pump_test.cpp
+?? verification/u230/iqtaxi-integration-20261117/

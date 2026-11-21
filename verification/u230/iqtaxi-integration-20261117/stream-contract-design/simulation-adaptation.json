@@ -1,0 +1,9 @@
+{
+  "original": "/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/fpga/u230/scripts/run_sim.sh",
+  "sha256": "be481dd8ff2f83f29af95ef20b71c213eca6d8a682293e0382f28bd664a87f7d",
+  "changes": [
+    "Pin root to original R",
+    "Redirect out to this evidence directory only"
+  ],
+  "other_changes": false
+}

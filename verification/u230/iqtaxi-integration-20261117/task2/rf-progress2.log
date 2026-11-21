@@ -1,0 +1,16 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+    Start 10: u230_device_factory
+1/2 Test #10: u230_device_factory ..............   Passed    0.00 sec
+    Start 11: u230_device_capabilities
+2/2 Test #11: u230_device_capabilities .........***Failed    0.01 sec
+U230 AD9361 [RX PN observation]: PN observation failed; restore also failed: AXI write ret=-5 transport=U230 control session is closed after a prior transport/protocol error prior transport=U230 AXI write echo mismatch
+
+
+50% tests passed, 1 tests failed out of 2
+
+Total Test time (real) =   0.02 sec
+
+The following tests FAILED:
+	 11 - u230_device_capabilities (Failed)
+Errors while running CTest

@@ -1,0 +1,1 @@
+PASS_FINAL_STATE build_id=2052201e RX_IDLE=1 TX_IDLE=1 pending=0 errors=0 DAC_ZERO=4 TX_attenuation_mdB=89750 BIST_OFF=1 LOOPBACK_OFF=1 reference=Internal/Disabled time=Disabled raw16=42580 code12=2661 tick=45978683944

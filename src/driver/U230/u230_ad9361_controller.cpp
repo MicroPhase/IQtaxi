@@ -1,4 +1,5 @@
 #include "u230_ad9361_controller.hpp"
+#include "u230_rf_path.hpp"
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -14,6 +15,24 @@ extern "C" {
 namespace sdr { namespace driver {
 namespace {
 constexpr uint32_t rx_base=0x44a00000, tx_base=0x44a04000, rf_base=0x44a10000;
+
+// Match the no-OS internal RFPLL divider rounding and integer readback.
+// The API encodes the returned LO on a 2 Hz grid after VCO division.
+uint64_t expected_lo_readback(uint64_t lo_hz, const no_os_clk* reference)
+{
+    if (!reference || !reference->rate) throw std::runtime_error("U230 RFPLL reference clock is unavailable");
+    const auto ref_hz = reference->rate;
+    uint64_t vco = lo_hz;
+    uint64_t divider = 1;
+    while (vco <= MIN_VCO_FREQ_HZ) {
+        vco *= 2;
+        divider *= 2;
+    }
+    const auto integer = vco / ref_hz;
+    const auto fractional = ((vco % ref_hz) * RFPLL_MODULUS + ref_hz / 2) / ref_hz;
+    return ((integer * ref_hz + fractional * ref_hz / RFPLL_MODULUS) / divider) & ~uint64_t{1};
+}
+
 void validate(const api::U230Ad9361Options& o) {
     if(o.sample_rate_hz<2083334 || o.sample_rate_hz>61440000)
         throw std::invalid_argument("U230 sample rate must be 2083334..61440000 Hz (FIR bypass)");
@@ -29,7 +48,8 @@ void validate(const api::U230Ad9361Options& o) {
 }
 class u230_ad9361_controller::Impl {
 public:
-    explicit Impl(u230_register_io io): context(std::move(io)) {}
+    explicit Impl(u230_register_io io): registers(io), context(std::move(io)) {}
+    u230_register_io registers;
     ~Impl() {scoped_ad9361_context scope(&context); cleanup();}
     u230_noos_context context;
     ad9361_rf_phy* phy=nullptr;
@@ -144,7 +164,8 @@ public:
                 for(unsigned c=0;c<4;++c) result[c]|=read(rx_base+0x404+c*0x40);
             }
             std::cout<<(tx?"TX":"RX")<<"_PN ms="<<milliseconds<<" I0/Q0/I1/Q1=";
-            for(auto v:result) std::cout<<" 0x"<<std::hex<<v;std::cout<<std::dec<<'\n';
+            for(auto v:result) std::cout<<" 0x"<<std::hex<<v;
+            std::cout<<std::dec<<'\n';
             for(auto v:result) if(v&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS)) throw std::runtime_error("PN_ERR/PN_OOS observed");
         } catch(...) {
             auto original=std::current_exception();
@@ -155,6 +176,196 @@ public:
             std::rethrow_exception(original);
         }
         restore();
+    }
+    void mute_tx() {
+        // Call even after a prior configure failure, while phy still exists.
+        if(!phy) throw std::runtime_error("initialize AD9361 before muting RF TX");
+        check(ad9361_set_tx_attenuation(phy,TX1,89750),"mute TX1");
+        check(ad9361_set_tx_attenuation(phy,TX2,89750),"mute TX2");
+        check(axi_dac_set_datasel(phy->tx_dac,-1,AXI_DAC_DATA_SEL_ZERO),"mute DAC source");
+        for(unsigned c=0;c<2;++c) {
+            uint32_t attenuation=0;
+            check(ad9361_get_tx_attenuation(phy,c,&attenuation),"mute attenuation readback");
+            if(attenuation!=89750) throw std::runtime_error("mute attenuation readback mismatch");
+        }
+        for(unsigned c=0;c<4;++c)
+            if(read(tx_base+0x418+c*0x40)!=AXI_DAC_DATA_SEL_ZERO)
+                throw std::runtime_error("mute DAC source readback mismatch");
+    }
+    void mute_rf_tx() {
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        mute_tx();
+    }
+    api::U230RfStreamReport configure_rf_stream(const api::U230RfStreamOptions& o) {
+        // No hardware side effects for invalid arguments / missing init.
+        if(o.rx_port>2 || o.tx_port>1)
+            throw std::invalid_argument("RF ports: RX balanced A/B/C=0..2, TX A/B=0..1");
+        for(unsigned c=0;c<2;++c) {
+            if(o.rx_gain_db[c]<-3 || o.rx_gain_db[c]>77)
+                throw std::invalid_argument("manual RX gain outside -3..77 dB (actual range depends on LO)");
+            if(o.tx_attenuation_mdB[c]>89750 || o.tx_attenuation_mdB[c]%250)
+                throw std::invalid_argument("TX attenuation must be 0..89750 mdB, 250 mdB steps");
+        }
+        if(!ready || !phy) throw std::runtime_error("initialize AD9361 before configuring RF stream");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        try {
+            mute_tx();
+            check(ad9361_bist_prbs(phy,BIST_DISABLE),"disable RF BIST");
+            check(ad9361_bist_loopback(phy,0),"disable digital loopback");
+            check(ad9361_set_rx_rf_port_input(phy,o.rx_port),"RX RF port");
+            check(ad9361_set_tx_rf_port_output(phy,o.tx_port),"TX RF port");
+            for(unsigned c=0;c<2;++c) {
+                check(ad9361_set_rx_gain_control_mode(phy,c,RF_GAIN_MGC),"manual RX gain mode");
+                check(ad9361_set_rx_rf_gain(phy,c,o.rx_gain_db[c]),"manual RX gain");
+            }
+            check(ad9361_set_en_state_machine_mode(phy,ENSM_MODE_FDD),"RF FDD mode");
+            configure_u230_rf_data_path(registers,o.tx_enable);
+            // Attenuation is lowered only after all data-path configuration reads pass.
+            for(unsigned c=0;c<2;++c)
+                check(ad9361_set_tx_attenuation(phy,c,o.tx_enable ? o.tx_attenuation_mdB[c] : 89750),"RF TX attenuation");
+            api::U230RfStreamReport result;
+            check(ad9361_get_rx_lo_freq(phy,&result.rx_lo_hz),"RF RX LO readback");
+            check(ad9361_get_tx_lo_freq(phy,&result.tx_lo_hz),"RF TX LO readback");
+            check(ad9361_get_rx_rf_bandwidth(phy,&result.rx_bandwidth_hz),"RF RX bandwidth readback");
+            check(ad9361_get_tx_rf_bandwidth(phy,&result.tx_bandwidth_hz),"RF TX bandwidth readback");
+            check(ad9361_get_rx_rf_port_input(phy,&result.rx_port),"RX port readback");
+            check(ad9361_get_tx_rf_port_output(phy,&result.tx_port),"TX port readback");
+            uint32_t mode=0;
+            check(ad9361_get_en_state_machine_mode(phy,&mode),"ENSM readback");
+            result.ensm_mode=mode;
+            if(result.rx_port!=o.rx_port || result.tx_port!=o.tx_port || mode!=ENSM_MODE_FDD)
+                throw std::runtime_error("RF port/ENSM readback mismatch");
+            for(unsigned c=0;c<2;++c) {
+                check(ad9361_get_rx_rf_gain(phy,c,&result.rx_gain_db[c]),"RX gain readback");
+                check(ad9361_get_tx_attenuation(phy,c,&result.tx_attenuation_mdB[c]),"TX attenuation readback");
+                if(result.rx_gain_db[c]!=o.rx_gain_db[c] ||
+                   result.tx_attenuation_mdB[c]!=(o.tx_enable ? o.tx_attenuation_mdB[c] : 89750))
+                    throw std::runtime_error("RF gain/attenuation readback mismatch");
+            }
+            result.tx_enabled=o.tx_enable;
+            return result;
+        }catch(...) {
+            const auto original=std::current_exception();
+            // A partial configuration cannot be advertised as a ready RF session.
+            context.clear_error();
+            try { mute_tx(); } catch(const std::exception& e) {
+                std::cerr<<"RF_MUTE_FAILED "<<e.what()<<'\n';
+            }
+            ready=false;
+            std::rethrow_exception(original);
+        }
+    }
+    api::U230RfConfiguration read_rf_configuration() {
+        if(!ready || !phy) throw std::runtime_error("initialize AD9361 before RF control");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        api::U230RfConfiguration value;
+        uint32_t tx_rate=0;
+        check(ad9361_get_rx_sampling_freq(phy,&value.sample_rate_hz),"RX rate readback");
+        check(ad9361_get_tx_sampling_freq(phy,&tx_rate),"TX rate readback");
+        if(value.sample_rate_hz!=tx_rate) throw std::runtime_error("RX/TX shared sample rate mismatch");
+        check(ad9361_get_rx_lo_freq(phy,&value.rx_lo_hz),"RX LO readback");
+        check(ad9361_get_tx_lo_freq(phy,&value.tx_lo_hz),"TX LO readback");
+        check(ad9361_get_rx_rf_bandwidth(phy,&value.rx_bandwidth_hz),"RX bandwidth readback");
+        check(ad9361_get_tx_rf_bandwidth(phy,&value.tx_bandwidth_hz),"TX bandwidth readback");
+        check(ad9361_get_rx_rf_port_input(phy,&value.rx_port),"RX port readback");
+        check(ad9361_get_tx_rf_port_output(phy,&value.tx_port),"TX port readback");
+        const auto source=read(tx_base+0x418);
+        if(source!=AXI_DAC_DATA_SEL_ZERO && source!=AXI_DAC_DATA_SEL_DMA)
+            throw std::runtime_error("RF DAC source is neither zero nor DMA");
+        value.tx_enabled=source==AXI_DAC_DATA_SEL_DMA;
+        for(unsigned c=0;c<4;++c)
+            if(read(tx_base+0x418+c*0x40)!=source)
+                throw std::runtime_error("RF DAC lane source mismatch");
+        for(unsigned c=0;c<2;++c) {
+            check(ad9361_get_rx_rf_gain(phy,c,&value.rx_gain_db[c]),"RX gain readback");
+            check(ad9361_get_tx_attenuation(phy,c,&value.tx_attenuation_mdB[c]),"TX attenuation readback");
+        }
+        return value;
+    }
+    api::U230RfConfiguration configure_rf(const api::U230RfConfiguration& value) {
+        api::U230Ad9361Options validation;
+        validation.sample_rate_hz=value.sample_rate_hz;
+        validation.rx_lo_hz=value.rx_lo_hz;validation.tx_lo_hz=value.tx_lo_hz;
+        validation.bandwidth_hz=value.rx_bandwidth_hz;validate(validation);
+        validation.bandwidth_hz=value.tx_bandwidth_hz;validate(validation);
+        if((value.rx_lo_hz&1) || (value.tx_lo_hz&1))
+            throw std::invalid_argument("U230 no-OS LO uses integer 2 Hz steps");
+        if(value.rx_port>2 || value.tx_port>1)
+            throw std::invalid_argument("invalid U230 RF port");
+        for(unsigned c=0;c<2;++c) {
+            if(value.rx_gain_db[c]<-3 || value.rx_gain_db[c]>77)
+                throw std::invalid_argument("U230 RX gain outside -3..77 dB (LO-specific limits also apply)");
+            if(value.tx_attenuation_mdB[c]>89750 || value.tx_attenuation_mdB[c]%250)
+                throw std::invalid_argument("U230 attenuation requires 0..89750 mdB in 250 mdB steps");
+        }
+        if(!ready || !phy) throw std::runtime_error("initialize AD9361 before RF control");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        try {
+            const auto before=read_rf_configuration();
+            mute_tx();
+            if(before.sample_rate_hz!=value.sample_rate_hz) {
+                check(ad9361_set_rx_sampling_freq(phy,value.sample_rate_hz),"set shared sample rate");
+                // Retune the digital interface at supported rates; never reset
+                // or allocate a second no-OS context for ordinary setters.
+                std::array<uint32_t,6> rx{},tx{};
+                check(ad9361_get_trx_clock_chain(phy,rx.data(),tx.data()),"save reconfigured clocks");
+                const auto tune=ad9361_dig_tune(phy,61440000,static_cast<dig_tune_flags>(0));
+                check(ad9361_set_trx_clock_chain(phy,rx.data(),tx.data()),"restore reconfigured clocks");
+                check(tune,"retune digital interface");
+            }
+            const auto expected_rx_lo = before.rx_lo_hz == value.rx_lo_hz ? before.rx_lo_hz :
+                expected_lo_readback(value.rx_lo_hz, phy->clks[RX_REFCLK]);
+            const auto expected_tx_lo = before.tx_lo_hz == value.tx_lo_hz ? before.tx_lo_hz :
+                expected_lo_readback(value.tx_lo_hz, phy->clks[TX_REFCLK]);
+            const auto check_tuning = [&](const api::U230RfConfiguration& applied) {
+                if (applied.sample_rate_hz == value.sample_rate_hz && applied.rx_lo_hz == expected_rx_lo &&
+                    applied.tx_lo_hz == expected_tx_lo && applied.rx_bandwidth_hz == value.rx_bandwidth_hz &&
+                    applied.tx_bandwidth_hz == value.tx_bandwidth_hz) return;
+                std::ostringstream error;
+                error << "U230 RF readback mismatch (actual/expected) rate="
+                      << applied.sample_rate_hz << '/' << value.sample_rate_hz
+                      << " RX LO=" << applied.rx_lo_hz << '/' << expected_rx_lo
+                      << " TX LO=" << applied.tx_lo_hz << '/' << expected_tx_lo
+                      << " RX bandwidth=" << applied.rx_bandwidth_hz << '/' << value.rx_bandwidth_hz
+                      << " TX bandwidth=" << applied.tx_bandwidth_hz << '/' << value.tx_bandwidth_hz;
+                throw std::runtime_error(error.str());
+            };
+            if(before.rx_lo_hz!=value.rx_lo_hz)
+                check(ad9361_set_rx_lo_freq(phy,value.rx_lo_hz),"set shared RX LO");
+            if(before.tx_lo_hz!=value.tx_lo_hz)
+                check(ad9361_set_tx_lo_freq(phy,value.tx_lo_hz),"set shared TX LO");
+            // Rate/LO changes may recalibrate filters; always apply both.
+            check(ad9361_set_rx_rf_bandwidth(phy,value.rx_bandwidth_hz),"set RX bandwidth");
+            check(ad9361_set_tx_rf_bandwidth(phy,value.tx_bandwidth_hz),"set TX bandwidth");
+            check_ready();
+            api::U230RfStreamOptions path;
+            path.rx_port=value.rx_port;path.tx_port=value.tx_port;
+            path.rx_gain_db=value.rx_gain_db;path.tx_attenuation_mdB=value.tx_attenuation_mdB;
+            path.tx_enable=value.tx_enabled;
+            // Validate tuning before enabling DMA/lowering attenuation.
+            check_tuning(read_rf_configuration());
+            configure_rf_stream(path);
+            // Configuring attenuation must not implicitly enable RF: keeping
+            // all four DAC lanes at zero is independent of the attenuation.
+            if(!value.tx_enabled)
+                for(unsigned c=0;c<2;++c)
+                    check(ad9361_set_tx_attenuation(phy,c,value.tx_attenuation_mdB[c]),"program muted TX attenuation");
+            const auto actual=read_rf_configuration();
+            if(actual.rx_gain_db!=value.rx_gain_db || actual.tx_attenuation_mdB!=value.tx_attenuation_mdB ||
+               actual.tx_enabled!=value.tx_enabled || actual.rx_port!=value.rx_port || actual.tx_port!=value.tx_port)
+                throw std::runtime_error("U230 RF gain/attenuation/port/path readback mismatch");
+            check_tuning(actual);
+            return actual;
+        } catch(...) {
+            const auto error=std::current_exception();
+            context.clear_error();
+            try {mute_tx();} catch(const std::exception& e) {std::cerr<<"RF_MUTE_FAILED "<<e.what()<<'\n';}
+            ready=false;std::rethrow_exception(error);
+        }
     }
     api::U230Ad9361Report initialize(const api::U230Ad9361Options& o) {
         validate(o); // Validation has no register side effects.
@@ -212,5 +423,20 @@ public:
 u230_ad9361_controller::u230_ad9361_controller(u230_register_io io):impl(std::make_unique<Impl>(std::move(io))) {}
 u230_ad9361_controller::~u230_ad9361_controller()=default;
 api::U230Ad9361Report u230_ad9361_controller::initialize(const api::U230Ad9361Options& o){return impl->initialize(o);}
+api::U230RfStreamReport u230_ad9361_controller::configure_rf_stream(const api::U230RfStreamOptions& o){return impl->configure_rf_stream(o);}
+api::U230RfConfiguration u230_ad9361_controller::read_rf_configuration(){
+    if(!impl->ready) throw std::runtime_error("initialize AD9361 before RF control");
+    try {return impl->read_rf_configuration();}
+    catch(...) {
+        const auto error=std::current_exception();impl->context.clear_error();
+        // read_rf_configuration's scope has unwound on error. Restore the
+        // same phy's transport dispatcher before calling the ADI mute API.
+        scoped_ad9361_context scope(&impl->context);
+        try {impl->mute_tx();} catch(const std::exception& e) {std::cerr<<"RF_MUTE_FAILED "<<e.what()<<'\n';}
+        impl->ready=false;std::rethrow_exception(error);
+    }
+}
+api::U230RfConfiguration u230_ad9361_controller::configure_rf(const api::U230RfConfiguration& value){return impl->configure_rf(value);}
+void u230_ad9361_controller::mute_rf_tx(){impl->mute_rf_tx();}
 bool u230_ad9361_controller::initialized() const {return impl->ready;}
 }}

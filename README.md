@@ -1,5 +1,9 @@
 # iq_taxi
 
+## U230 PCIe 支持状态（2026-11-20）
+
+统一 `Device` 工厂和 SoapySDR 已支持 U230 连续接收。GNU Radio 和 Gqrx 可经 `gr-osmosdr` 调用该接收入口。构建、设备字符串及使用范围见 [U230 SoapySDR 接收](docs/U230_SOAPYSDR.md)。专用控制和硬件验收进度见 [U230 状态入口](docs/U230_STATUS.md)。
+
 ## 默认编译（Linux 原生驱动和 GUI）
 
 在 IQTAXI 源码根目录执行：

@@ -47,17 +47,27 @@ struct Boundary {
     std::deque<Packet> pending;
     std::map<uint64_t, uint32_t> registers;
     std::function<void(Packet&)> alter;
+    std::function<void(unsigned)> before_iq;
     uint32_t caps = 0xf;
     int h2c_result = 8, c2h_result = 8;
     bool h2c_throw = false, c2h_throw = false, overlap_probe = false;
     unsigned c2h_calls = 0, closes = 0, opens = 0, in_flight = 0, max_in_flight = 0;
     int selected_id = -1;
-    std::array<uint8_t,131072> mapped{};unsigned iq_calls=0;bool iq_timeout=false;
-    unsigned stream_packets=0;
+    std::array<uint8_t,131072> mapped{},tx_mapped{};unsigned iq_calls=0;bool iq_timeout=false;
+    unsigned stream_packets=0,tx_packets=0;bool tx_fault=false,tx_queue_available=false;
+    std::vector<std::vector<uint8_t>> tx_memory;
+    std::deque<std::pair<unsigned,unsigned>> tx_pending;
+    bool tx_cancel_enabled=false,tx_cancel_timeout=false,tx_cancel_settled=false;
+    std::vector<unsigned> tx_cleanup_trace;
+    uint64_t tx_first=0;
+    std::vector<std::vector<uint8_t>> ring_memory;
+    std::deque<std::pair<unsigned,unsigned>> ring_pending;
     void reset(uint32_t capabilities = 0xf)
     {
-        iq_calls=0;iq_timeout=false;
-        requests.clear(); pending.clear(); registers.clear(); alter = {}; caps = capabilities;
+        tx_cancel_enabled=tx_cancel_timeout=tx_cancel_settled=false;
+        tx_cleanup_trace.clear();
+        tx_queue_available=false;tx_memory.clear();tx_pending.clear();tx_fault=false;iq_calls=0;iq_timeout=false;tx_packets=0;tx_first=0;ring_memory.clear();ring_pending.clear();
+        requests.clear(); pending.clear(); registers.clear(); alter = {}; before_iq={}; caps = capabilities;
         h2c_result = c2h_result = 8; h2c_throw = c2h_throw = overlap_probe = false;
         c2h_calls = closes = opens = in_flight = max_in_flight = 0; selected_id = -1;
     }
@@ -157,7 +167,15 @@ void test_peripheral_status_and_echo()
         boundary.reset(); Device device(test_id);
         boundary.alter = [=](Packet& p) { p[6] = status; put(p, 16, 0); };
         const auto before = boundary.requests.size();
-        throws<sdr::api::U230RemoteError>([&] { device.writeAxi32(0x44a10008, 0x12345678); }, "remote status not classified");
+        try {
+            device.writeAxi32(0x44a10008, 0x12345678);
+            throw std::runtime_error("remote status not classified");
+        } catch (const sdr::api::U230RemoteError& error) {
+            check(error.status() == status, "remote status number was lost");
+            const std::string message = error.what();
+            check(message.find("address=0x44a10008 arg0=0x12345678") != std::string::npos,
+                  "remote error did not identify the rejected AXI write");
+        }
         check(boundary.requests.size() == before + 1, "remote write was retried");
         boundary.alter = {};
         check(device.peek(0) == 0x30333255, "remote error poisoned LOCAL");
@@ -281,6 +299,35 @@ void test_continuous_stream()
     const auto dual=d.receiveRxStream(options);
     check(dual.samples_per_channel==51000 && dual.last_tick==dual.first_tick+50999,"dual sample clock");
 }
+void test_rx_only_legacy_capabilities()
+{
+    boundary.reset();Device d(test_id);prepare_stream();
+    auto original=boundary.alter;
+    boundary.alter=[&](Packet& response) {
+        original(response);
+        const auto& req=boundary.requests.back();
+        if(req[5]==0x20 && (word(req,12)&0xffffff00)==0x44a20100)response[6]=5; // BAD_ADDRESS
+    };
+    sdr::api::U230RxStreamOptions options;options.packet_count=2;options.packets_per_dma=1;
+    for(auto mask: {1u,3u}) {
+        options.channel_mask=mask;
+        const auto report=d.receiveRxStream(options);
+        check(report.samples_per_channel==(mask==3?1020:2040),"RX-only legacy mask rejected");
+    }
+    const auto calls=boundary.iq_calls;
+    options.channel_mask=2;
+    throws<std::invalid_argument>([&]{d.receiveRxStream(options);},"RX-only image accepted mask2");
+    check(boundary.iq_calls==calls,"unsupported RX2 mode submitted DMA");
+    options.channel_mask=1;
+    d.receiveRxStream(options); // Unsupported mode must not poison valid legacy use.
+    boundary.alter=[&](Packet& response) {
+        original(response);
+        const auto& req=boundary.requests.back();
+        if(req[5]==0x20 && word(req,12)==0x44a20104)response[6]=8; // TIMEOUT is not absence.
+    };
+    throws<sdr::api::U230RemoteError>([&]{d.receiveRxStream(options);},"capability timeout hidden as legacy absence");
+}
+
 void test_stream_dma_fault_ownership()
 {
     boundary.reset();Device d(test_id);prepare_stream();boundary.iq_timeout=true;
@@ -288,9 +335,338 @@ void test_stream_dma_fault_ownership()
     throws([&]{d.receiveRxStream(options);},"continuous DMA failure accepted");
     const auto calls=boundary.iq_calls;const auto requests=boundary.requests.size();
     throws([&]{d.receiveRxStream(options);},"faulted continuous mapping reused");
+    sdr::api::U230TxStreamOptions peer;
+    throws([&]{d.transmitTxStream(peer,[](uint8_t*,size_t,uint64_t){});},
+           "RX timeout allowed TX peer to reuse faulted session");
     check(boundary.iq_calls==calls && boundary.requests.size()==requests,"faulted stream touched hardware");
     d.peek(0);
 }
+void prepare_tx()
+{
+    constexpr uint32_t base=0x44a20100;
+    boundary.registers[key(0x20,base)]=1;
+    boundary.registers[key(0x20,base+4)]=7;
+    boundary.registers[key(0x20,base+0x50)]=1000;
+    boundary.alter=[](Packet&) {
+        const auto& request=boundary.requests.back();
+        if(request[5]!=0x20 || request[6]!=2 || word(request,12)!=0x44a2013c)return;
+        auto& regs=boundary.registers;
+        const uint32_t seq=++regs[key(0x20,0x44a20140)];
+        regs[key(0x20,0x44a20144)]=seq;
+        if(word(request,16)==1)regs[key(0x20,0x44a20108)]=1;
+        if(word(request,16)==7)regs[key(0x20,0x44a20108)]=0;
+    };
+}
+void test_timed_tx()
+{
+    boundary.reset();Device d(test_id);prepare_tx();
+    sdr::api::U230TxStreamOptions options;
+    options.packet_count=9;options.packets_per_dma=4;options.lead_ticks=1;
+    auto result=d.transmitTxStream(options,[](uint8_t* bytes,size_t size,uint64_t first) {
+        std::memset(bytes,int(first/510+1),size);
+    });
+    check(result.packets==9 && result.samples_per_channel==9*510 &&
+          result.first_tick==1001 && result.last_tick==5590 && result.dma_count==3,
+          "TX result lost sample/timestamp units across DMA");
+    check(boundary.tx_packets==9 && boundary.iq_calls==3,"TX packet/DMA count");
+    check(boundary.registers[key(0x20,0x44a20108)]==0,"TX session not flushed");
+}
+void test_timed_tx_queued()
+{
+    boundary.reset();Device d(test_id);prepare_tx();boundary.tx_queue_available=true;
+    sdr::api::U230TxStreamOptions options;
+    options.packet_count=9;options.packets_per_dma=4;options.queue_depth=3;options.lead_ticks=1;
+    const auto result=d.transmitTxStream(options,[](uint8_t* bytes,size_t size,uint64_t first) {
+        std::memset(bytes,int(first/510+1),size);
+    });
+    check(result.queued_dma && result.packets==9 && result.samples_per_channel==9*510,
+          "queued TX was not selected/fully drained");
+    check(result.first_tick==1001 && result.last_tick==5590 && result.dma_count==3,
+          "queued TX packet timestamps/count changed");
+    check(boundary.tx_pending.empty() && boundary.tx_memory.empty(),"completed TX ring was not closed");
+}
+void test_tx_failure_diagnostics()
+{
+    boundary.reset();Device d(test_id);prepare_tx();
+    boundary.registers[key(0x20,0x44a20100)]=2;
+    boundary.registers[key(0x20,0x44a20184)]=0x80000008;
+    boundary.registers[key(0x20,0x44a20188)]=2468;
+    boundary.tx_fault=true;
+    sdr::api::U230TxStreamOptions options;
+    options.packet_count=9;options.packets_per_dma=4;options.lead_ticks=1;
+    try {
+        d.transmitTxStream(options,[](uint8_t* bytes,size_t size,uint64_t first) {
+            std::memset(bytes,int(first/510+1),size);
+        });
+        throw std::runtime_error("TX fault accepted");
+    } catch(const std::exception& e) {
+        const std::string text=e.what();
+        check(text.find("TX_HOST")!=std::string::npos &&
+              text.find("batch_first=8")!=std::string::npos &&
+              text.find("fault_flags=0x80000008")!=std::string::npos &&
+              text.find("fault_tick=2468")!=std::string::npos,
+              ("TX failure lost host batch/FPGA first-fault diagnostics: "+text).c_str());
+    }
+}
+void test_tx_timeout_ownership()
+{
+    boundary.reset();Device d(test_id);prepare_tx();boundary.iq_timeout=true;
+    sdr::api::U230TxStreamOptions options;options.packet_count=1;
+    throws([&] { d.transmitTxStream(options,[](uint8_t*,size_t,uint64_t){}); },"TX timeout accepted");
+    const auto before=boundary.iq_calls;
+    throws([&] { d.transmitTxStream(options,[](uint8_t*,size_t,uint64_t){}); },"TX timeout allowed DMA reuse");
+    const auto requests=boundary.requests.size();
+    throws([&]{d.receiveRxStream({});},"TX timeout allowed RX peer to reuse faulted session");
+    check(boundary.requests.size()==requests,"faulted TX peer touched RX hardware");
+    check(boundary.iq_calls==before,"TX timeout reissued DMA");
+    check(d.peek(0)==0x30333255,"TX DMA fault lost control diagnostics");
+}
+
+#ifdef IQTAXI_HAS_U230_CANCEL
+void test_ordered_tx_cleanup_settlement()
+{
+    for (bool timeout : {true,false}) {
+        boundary.reset();Device d(test_id);prepare_tx();
+        auto& regs=boundary.registers;
+        regs[key(0x20,0x44a20100)]=2;
+        regs[key(0x20,0x44a20104)]=0x6f;
+        boundary.tx_queue_available=boundary.tx_cancel_enabled=true;
+        boundary.tx_cancel_timeout=timeout;
+        const auto normal=boundary.alter;
+        boundary.alter=[&](Packet& p){
+            normal(p);
+            const auto& req=boundary.requests.back();
+            if(req[5]!=0x20 || req[6]!=2 || word(req,12)!=0x44a2013c)return;
+            const auto op=word(req,16);
+            boundary.tx_cleanup_trace.push_back(op);
+            if(op==2)regs[key(0x20,0x44a20108)]=0x21;
+        };
+        sdr::api::U230TxStreamOptions o;o.packet_count=0;o.packets_per_dma=1;o.queue_depth=2;
+        const auto produce=[](uint8_t* p,size_t size,uint64_t){std::memset(p,0,size);};
+        const auto fail=[&]{
+            if(!boundary.tx_pending.empty())throw std::logic_error("injected after SUBMIT");
+            return false;
+        };
+        const auto deadline=std::chrono::milliseconds(100);
+        if(timeout) {
+            throws<sdr::api::U230StateError>([&]{d.transmitTxUntilStopped(o,fail,deadline,produce);},
+                                          "settlement timeout was not reported");
+            check(boundary.tx_cleanup_trace==std::vector<unsigned>({7,6,1,6,2,100}),
+                  "settlement timeout flushed or closed the TX session");
+            check(boundary.tx_memory.size()==2 && boundary.tx_pending.size()==1,"unsettled mappings lost");
+            const auto requests=boundary.requests.size();
+            throws<sdr::api::U230StateError>([&]{d.transmitTxUntilStopped(o,[]{return true;},deadline,produce);},
+                                          "unsettled generation was reused");
+            check(boundary.requests.size()==requests,"reuse attempted control transactions");
+        } else {
+            throws<std::logic_error>([&]{d.transmitTxUntilStopped(o,fail,deadline,produce);},
+                                     "cleanup replaced the original error");
+            check(boundary.tx_cleanup_trace==std::vector<unsigned>({7,6,1,6,2,100,101,102,7}),
+                  "snapshot, abort, settle, reap, close, flush order violated");
+            check(boundary.tx_memory.empty() && boundary.tx_pending.empty(),"settled mappings retained");
+        }
+        check(d.peek(0)==0x30333255,"DMA failure lost control access");
+    }
+}
+#endif
+
+
+void test_paired_duplex_modes()
+{
+    for(unsigned mask: {1u,2u,3u})for(bool tx_first: {false,true}) {
+        boundary.reset();Device d(test_id);
+        auto& regs=boundary.registers;
+        regs[key(0x20,0x44a20000)]=2;regs[key(0x20,0x44a20004)]=0x1e03;
+        regs[key(0x20,0x44a20100)]=2;regs[key(0x20,0x44a20104)]=0x1f;
+        regs[key(0x20,0x44a20010)]=regs[key(0x20,0x44a20110)]=1;
+        regs[key(0x20,0x44a20150)]=0xffffff00;regs[key(0x20,0x44a20154)]=1;
+        unsigned mode_writes=0;
+        boundary.alter=[&](Packet&) {
+            const auto& req=boundary.requests.back();
+            if(req[5]!=0x20 || req[6]!=2)return;
+            const auto a=word(req,12),v=word(req,16);
+            if(a==0x44a20010 || a==0x44a20110) {
+                ++mode_writes;regs[key(0x20,0x44a20010)]=regs[key(0x20,0x44a20110)]=v;
+            }
+            if(a==0x44a2003c) {
+                auto seq=++regs[key(0x20,0x44a20040)];regs[key(0x20,0x44a20044)]=seq;
+                if(v==1){regs[key(0x20,0x44a20008)]=0x822;boundary.stream_packets=0;}
+                if(v==7)regs[key(0x20,0x44a20008)]=0x800;
+                if(v==6){regs[key(0x20,0x44a20078)]=boundary.stream_packets;regs[key(0x20,0x44a20068)]=1;}
+            }
+            if(a==0x44a2013c) {
+                auto seq=++regs[key(0x20,0x44a20140)];regs[key(0x20,0x44a20144)]=seq;
+                if(v==1)regs[key(0x20,0x44a20108)]=1;
+                if(v==7)regs[key(0x20,0x44a20108)]=0;
+            }
+        };
+        std::mutex gate_mutex;std::condition_variable gate;
+        bool entered=false,release=false,finished=false;std::exception_ptr error;
+        boundary.before_iq=[&](unsigned eng) {
+            if(eng!=(tx_first?3u:2u))return;
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            entered=true;gate.notify_all();gate.wait(lock,[&]{return release;});
+        };
+        sdr::api::U230RxStreamOptions rx;rx.channel_mask=mask;rx.packet_count=2;rx.packets_per_dma=1;rx.queue_depth=2;
+        sdr::api::U230TxStreamOptions tx;tx.channel_mask=mask;tx.packet_count=2;tx.packets_per_dma=1;tx.lead_ticks=1;
+        const uint64_t step=mask==3?510:1020;
+        auto produce=[&](uint8_t* p,size_t n,uint64_t first){std::memset(p,int(first/step+1),n);};
+        auto run_rx=[&]{auto r=d.receiveRxStream(rx);check(r.samples_per_channel==2*step,"paired RX tick count");};
+        auto run_tx=[&]{auto r=d.transmitTxStream(tx,produce);check(r.samples_per_channel==2*step && r.first_tick==0x1ffffff01ull && r.last_tick==r.first_tick+2*step-1,"paired TX 64-bit timestamps");};
+        std::thread worker([&] {
+            try {if(tx_first)run_tx();else run_rx();}catch(...){error=std::current_exception();}
+            std::lock_guard<std::mutex> lock(gate_mutex);finished=true;gate.notify_all();
+        });
+        const auto unblock=[&]{ {std::lock_guard<std::mutex> lock(gate_mutex);release=true;gate.notify_all();}worker.join(); };
+        try {
+            {std::unique_lock<std::mutex> lock(gate_mutex);
+             check(gate.wait_for(lock,std::chrono::seconds(2),[&]{return entered || finished;}) && entered,"first direction did not start");}
+            check(mode_writes==1,"first direction did not set one common mode");
+            const auto requests=boundary.requests.size();const auto calls=boundary.iq_calls;
+            if(tx_first) {
+                rx.channel_mask=mask==1?2:1;throws(run_rx,"mismatched RX mask accepted");rx.channel_mask=mask;
+                rx.sample_rate_hz=30720000;throws(run_rx,"mismatched RX rate accepted");rx.sample_rate_hz=61440000;
+            } else {
+                tx.channel_mask=mask==1?2:1;throws(run_tx,"mismatched TX mask accepted");tx.channel_mask=mask;
+                tx.sample_rate_hz=30720000;throws(run_tx,"mismatched TX rate accepted");tx.sample_rate_hz=61440000;
+            }
+            check(boundary.requests.size()==requests && boundary.iq_calls==calls,"rejected peer touched hardware/DMA");
+            if(tx_first)run_rx();else run_tx();
+            check(mode_writes==1,"joining peer rewrote live common mode");
+        }catch(...) {unblock();throw;}
+        unblock();if(error)std::rethrow_exception(error);
+        check(boundary.ring_memory.empty() && boundary.tx_memory.empty(),"paired session retained ring");
+    }
+}
+
+void test_device_time_service()
+{
+    boundary.reset(); Device device(test_id);
+    auto& regs=boundary.registers;
+    throws([&]{device.getTimeSnapshot();},"old time ABI accepted");
+    regs[key(0x20,0x44a20200)]=1;regs[key(0x20,0x44a20204)]=63;
+    regs[key(0x20,0x44a20208)]=4;
+    regs[key(0x20,0x44a20230)]=0xfffffff0;regs[key(0x20,0x44a20234)]=9;
+    regs[key(0x20,0x44a20238)]=7;regs[key(0x20,0x44a2023c)]=123;
+    regs[key(0x20,0x44a20240)]=2;regs[key(0x20,0x44a20244)]=19;
+    regs[key(0x20,0x44a20248)]=10; // GPS source + last PPS valid
+    std::vector<uint32_t> commands;
+    boundary.alter=[&](Packet&) {
+        const auto& req=boundary.requests.back();
+        if(req[5]!=0x20 || word(req,12)!=0x44a2021c || req[6]!=2)return;
+        const auto op=word(req,16);commands.push_back(op);
+        regs[key(0x20,0x44a20224)]=++regs[key(0x20,0x44a20220)];
+    };
+    auto snap=device.getTimeSnapshot();
+    check(snap.tick==0x9fffffff0ULL && snap.epoch==7 && snap.last_pps_tick==0x20000007bULL &&
+          snap.pps_count==19 && snap.last_pps_valid && !snap.armed &&
+          snap.source==sdr::api::U230PpsSource::Gps,"time bundle decode/coherence");
+    device.setTimeNow(0x123456789abcdef0ULL);
+    check(regs[key(0x20,0x44a20214)]==0x9abcdef0 && regs[key(0x20,0x44a20218)]==0x12345678,"torn target staging");
+    device.setPpsSource(sdr::api::U230PpsSource::External);
+    check(regs[key(0x20,0x44a20210)]==1,"source staging");
+    device.setTimeNextPps(42);device.cancelTimeNextPps();
+    check(commands==std::vector<uint32_t>({1,2,5,3,4}),"time command order or extra PPS wait");
+    const auto before=commands.size();regs[key(0x20,0x44a20208)]=6;
+    throws([&]{device.setTimeNow(0);},"armed time overwrite accepted");
+    throws([&]{device.setPpsSource(sdr::api::U230PpsSource::Disabled);},"armed source overwrite accepted");
+    check(commands.size()==before,"rejected time command was submitted");
+    const auto iq_before=boundary.iq_calls;
+    sdr::api::U230RxStreamOptions rx;
+    throws([&]{device.receiveRxStream(rx);},"armed RX stream allocated DMA");
+    sdr::api::U230TxStreamOptions tx;
+    throws([&]{device.transmitTxStream(tx,[](uint8_t*,std::size_t,uint64_t){});},"armed TX stream allocated DMA");
+    check(boundary.iq_calls==iq_before && boundary.ring_memory.empty() && boundary.tx_memory.empty(),"armed start touched DMA");
+    regs[key(0x20,0x44a20208)]=2; // lost RF readiness must not prevent cancellation
+    device.cancelTimeNextPps(); // explicitly legal while armed
+    throws<std::invalid_argument>([&]{device.setPpsSource(static_cast<sdr::api::U230PpsSource>(4));},"invalid source accepted");
+    regs[key(0x20,0x44a20208)]=4;regs[key(0x20,0x44a20204)]=15;
+    throws([&]{device.setPpsSource(sdr::api::U230PpsSource::Gps);},"unrouted GPS advertised");
+    boundary.alter={};
+}
+
+void test_reference_service()
+{
+    using namespace sdr::api;
+    boundary.reset(); Device d(test_id); auto& r=boundary.registers;
+    throws([&]{d.getReferenceStatus();},"old bit accepted reference ABI");
+    r[key(0x20,0x44a20300)]=1;r[key(0x20,0x44a20304)]=23;r[key(0x20,0x44a20308)]=2;
+    r[key(0x20,0x44a20200)]=1;r[key(0x20,0x44a20204)]=255;r[key(0x20,0x44a20208)]=4;
+    r[key(0x20,0x44a20330)]=0x2f;r[key(0x20,0x44a20334)]=9;
+    r[key(0x20,0x44a20338)]=42580;r[key(0x20,0x44a2033c)]=40000001;
+    r[key(0x20,0x44a20340)]=1;r[key(0x20,0x44a20344)]=uint32_t(-1);
+    boundary.alter=[&](Packet&) {
+        const auto& q=boundary.requests.back();if(q[5]!=0x20||q[6]!=2)return;
+        auto a=word(q,12);
+        if(a==0x44a2031c){r[key(0x20,0x44a20324)]=++r[key(0x20,0x44a20320)];if(word(q,16)==2)++r[key(0x20,0x44a2030c)];}
+        if(a==0x44a2021c)r[key(0x20,0x44a20224)]=++r[key(0x20,0x44a20220)];
+    };
+    check(d.getClockSources().size()==3 && d.getTimeSources().size()==4,"source capability list");
+    U230ReferenceConfig cfg;cfg.clock_source=U230ClockSource::External10MHz;
+    const auto before=boundary.requests.size();
+    throws([&]{d.setSyncSource(cfg,U230PpsSource::Gps);},"absent external10M accepted");
+    for(size_t i=before;i<boundary.requests.size();++i)check(boundary.requests[i][6]!=2,"unsupported source changed staging");
+    cfg.clock_source=U230ClockSource::GpsPps;cfg.mode=U230ReferenceMode::Automatic;
+    auto generation=d.setSyncSource(cfg,U230PpsSource::Internal);
+    check(generation==1 && r[key(0x20,0x44a2036c)]==3 && r[key(0x20,0x44a20318)]==42580,"combined source staging");
+    auto s=d.getReferenceStatus();check(s.source_present && s.control_locked && s.dac_code_known && !s.holdover &&
+        s.raw16==42580 && s.phase_error==-1 && s.frequency_error==1 && s.reference_clock_alive,"reference snapshot decode");
+    check(d.waitReferenceLocked(std::chrono::milliseconds(0)).control_locked,"already locked wait");
+    r[key(0x20,0x44a20330)]=0x30;
+    throws([&]{d.waitReferenceLocked(std::chrono::milliseconds(0));},"lock timeout accepted holdover");
+    throws([&]{d.waitReferenceLocked(std::chrono::seconds(1),[]{return true;});},"cancelled wait succeeded");
+    r[key(0x20,0x44a20208)]=6;const auto seq=r[key(0x20,0x44a20320)];
+    throws([&]{d.setSyncSource(cfg,U230PpsSource::Gps);},"armed allowed reference change");
+    check(r[key(0x20,0x44a20320)]==seq,"armed reference submitted");
+    r[key(0x20,0x44a20208)]=4;r[key(0x20,0x44a20250)]=4;r[key(0x20,0x44a20238)]=7;
+    auto token=d.armTimeNextPps(0x123456789abcdef0ULL);
+    check(token.applied_count==5 && token.epoch==8,"time token lost epoch/count");
+    throws([&]{d.waitTimeApplied(token,std::chrono::milliseconds(0));},"ARMED mistaken for APPLIED");
+    r[key(0x20,0x44a20250)]=5;r[key(0x20,0x44a20254)]=0x9abcdef0;r[key(0x20,0x44a20258)]=0x12345678;r[key(0x20,0x44a2025c)]=8;
+    check(d.waitTimeApplied(token,std::chrono::milliseconds(0)).applied_tick==token.target_tick,"applied record lost");
+    check(u230NanosecondsToTicks(1000000000,61440000)==61440000 && u230TicksToNanoseconds(61440000,61440000)==1000000000,"tick units");
+    throws<std::invalid_argument>([]{u230NanosecondsToTicks(1,0);},"zero rate accepted");
+    throws<std::overflow_error>([]{u230TicksToNanoseconds(UINT64_MAX,1);},"time conversion overflow");
+}
+
+void test_scheduled_rx_stream()
+{
+    boundary.reset();Device d(test_id);prepare_stream();
+    auto& r=boundary.registers;
+    sdr::api::U230RxStreamOptions o;o.packet_count=2;o.packets_per_dma=2;o.timed_start=true;o.start_tick=1000;
+    throws([&]{d.receiveRxStream(o);},"old image accepted timed RX");
+    check(boundary.ring_memory.empty() && boundary.iq_calls==0,"unsupported timed RX touched DMA");
+    r[key(0x20,0x44a20004)]|=0x2000;
+    r[key(0x20,0x44a20200)]=1;r[key(0x20,0x44a20204)]=63;r[key(0x20,0x44a20208)]=4;
+    auto previous=boundary.alter;bool timed=false;
+    boundary.alter=[&](Packet& p){
+        previous(p);const auto& q=boundary.requests.back();
+        if(q[5]!=0x20 || q[6]!=2)return;
+        if(word(q,12)==0x44a2021c)r[key(0x20,0x44a20224)]=++r[key(0x20,0x44a20220)];
+        if(word(q,12)==0x44a2003c && word(q,16)==3){timed=true;boundary.stream_packets=0;r[key(0x20,0x44a20008)]=0x840;}
+    };
+    o.start_tick=0;
+    throws<std::invalid_argument>([&]{d.receiveRxStream(o);},"past target accepted");
+    o.start_tick=uint64_t(o.sample_rate_hz)*4+1;
+    throws<std::invalid_argument>([&]{d.receiveRxStream(o);},"unbounded scheduled wait accepted");
+    check(boundary.ring_memory.empty() && boundary.iq_calls==0,"invalid target allocated DMA");
+    o.start_tick=1000;auto result=d.receiveRxStream(o);
+    check(timed && result.first_tick==1000 && r[key(0x20,0x44a20028)]==1000 && r[key(0x20,0x44a2002c)]==0,"timed command/staging/report");
+    auto normal=boundary.alter;
+    boundary.alter=[&](Packet& p){
+        normal(p);const auto& q=boundary.requests.back();
+        if(q[5]==0x20 && q[6]==2 && word(q,12)==0x44a2003c && word(q,16)==3)
+            r[key(0x20,0x44a20048)]=2;
+    };
+    const auto before_dma=boundary.iq_calls;
+    throws([&]{d.receiveRxStream(o);},"source late accepted after ring submission");
+    check(boundary.iq_calls==before_dma && !boundary.ring_pending.empty(),"late startup reaped/reused posted DMA");
+    const auto before_retry=boundary.requests.size();
+    throws([&]{d.receiveRxStream(o);},"source late session reused without recovery");
+    check(boundary.requests.size()==before_retry,"fault isolation issued hardware requests");
+    boundary.alter={};
+}
+
 void test_concurrent_transactions()
 {
     boundary.reset();
@@ -375,11 +751,41 @@ extern "C" int fpga_bl_c2h_ch(fpga_t* fpga, unsigned channel, unsigned int* data
 }
 
 extern "C" void* fpga_dma_buffer_map(fpga_t*,unsigned ch,unsigned eng) {
-    check(ch==1 && eng==2,"wrong IQ mapping");return boundary.mapped.data();
+    check(ch==1 && (eng==2 || eng==3),"wrong IQ mapping");return eng==3 ? boundary.tx_mapped.data() : boundary.mapped.data();
 }
 extern "C" int fpga_dma_ch_mapped(fpga_t*,unsigned ch,unsigned eng,unsigned length,long long timeout) {
-    check(ch==1 && eng==2 && timeout>0,"wrong IQ DMA ABI");++boundary.iq_calls;
+    check(ch==1 && (eng==2 || eng==3) && timeout>0,"wrong IQ DMA ABI");
+    if(boundary.before_iq)boundary.before_iq(eng);
+    ++boundary.iq_calls;
     if(boundary.iq_timeout){errno=ETIMEDOUT;return -1;}
+    if(eng==3) {
+        using namespace sdr::driver::u230;
+        auto& regs=boundary.registers;
+        check(regs[key(0x20,0x44a20108)]==1,"H2C submitted before TX START");
+        for(unsigned offset=0;offset<length*4;offset+=4096) {
+            auto* packet=boundary.tx_mapped.data()+offset;
+            const auto header=decode_iq_header(packet,4096,true);
+            if(!boundary.tx_packets)boundary.tx_first=header.timestamp;
+            check(header.seq==boundary.tx_packets && header.timestamp==boundary.tx_first+uint64_t(boundary.tx_packets)*(regs[key(0x20,0x44a20110)]==3?510:1020),
+                  "TX header seq/timestamp discontinuity");
+            for(unsigned b=16;b<4096;++b)
+                check(packet[b]==uint8_t(boundary.tx_packets+1),"TX producer payload reused incorrectly");
+            ++boundary.tx_packets;
+        }
+        const uint64_t samples=uint64_t(boundary.tx_packets)*(regs[key(0x20,0x44a20110)]==3?510:1020);
+        regs[key(0x20,0x44a20160)]=uint32_t(samples);
+        regs[key(0x20,0x44a20164)]=uint32_t(boundary.tx_first);
+        regs[key(0x20,0x44a20168)]=uint32_t(boundary.tx_first>>32);
+        regs[key(0x20,0x44a2016c)]=uint32_t(boundary.tx_first+samples-1);
+        regs[key(0x20,0x44a20170)]=uint32_t((boundary.tx_first+samples-1)>>32);
+        regs[key(0x20,0x44a20174)]=boundary.tx_packets;
+        if(boundary.tx_packets==regs[key(0x20,0x44a20120)])regs[key(0x20,0x44a20108)]=5;
+        if(boundary.tx_fault && boundary.tx_packets==regs[key(0x20,0x44a20120)]) {
+            regs[key(0x20,0x44a20108)]=9;
+            regs[key(0x20,0x44a20148)]=2;
+        }
+        return length;
+    }
     using namespace sdr::driver::u230;
     auto& stream_regs=boundary.registers;
     if(stream_regs[key(0x20,0x44a20000)]==2) {
@@ -403,6 +809,16 @@ extern "C" int fpga_dma_ch_mapped(fpga_t*,unsigned ch,unsigned eng,unsigned leng
     return length;
 }
 
+void test_cancel_compatibility()
+{
+    boundary.reset();Device d(test_id);
+    const auto count=boundary.requests.size();
+    throws<std::invalid_argument>([&]{d.cancelDmaRing(false,0,std::chrono::milliseconds(10));},"zero generation accepted");
+    throws<std::invalid_argument>([&]{d.abortTxAtDacBoundary(std::chrono::milliseconds(0));},"zero abort deadline accepted");
+    throws<std::system_error>([&]{d.getDmaRingStatus(false);},"old driver cancellation fabricated");
+    check(boundary.requests.size()==count,"invalid cancel issued control DMA");
+    throws<std::system_error>([&]{d.abortTxAtDacBoundary(std::chrono::milliseconds(10));},"old bit accepted DAC abort");
+}
 int main()
 {
     unsigned passed = 0, failed = 0;
@@ -410,6 +826,7 @@ int main()
         try { test(); ++passed; std::cout << "PASS " << name << '\n'; }
         catch (const std::exception& e) { ++failed; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
     };
+    run("cancel_compatibility",test_cancel_compatibility);
     run("local_and_identity", test_local_and_identity);
     run("remote_status_keeps_local", test_remote_status_keeps_local);
     run("peripheral_routing_and_validation", test_peripheral_routing_and_validation);
@@ -422,7 +839,86 @@ int main()
     run("radio_timeout_ownership", test_radio_timeout_ownership);
     run("continuous_stream", test_continuous_stream);
     run("stream_dma_fault_ownership", test_stream_dma_fault_ownership);
+    run("timed_tx",test_timed_tx);
+    run("timed_tx_queued",test_timed_tx_queued);
+    run("tx_timeout_ownership",test_tx_timeout_ownership);
+#ifdef IQTAXI_HAS_U230_CANCEL
+    run("ordered_tx_cleanup_settlement",test_ordered_tx_cleanup_settlement);
+#endif
+    run("tx_failure_diagnostics",test_tx_failure_diagnostics);
+    run("paired_duplex_modes",test_paired_duplex_modes);
+    run("rx_only_legacy_capabilities",test_rx_only_legacy_capabilities);
+    run("device_time_service",test_device_time_service);
+    run("reference_service",test_reference_service);
+    run("scheduled_rx_stream",test_scheduled_rx_stream);
     run("concurrent_transactions", test_concurrent_transactions);
     std::cout << "U230_PERIPHERAL_CONTROL passed=" << passed << " failed=" << failed << '\n';
     return failed ? 1 : 0;
 }
+
+extern "C" int fpga_rx_ring_setup(fpga_t*, unsigned channel, unsigned slots, unsigned bytes) {
+    check(channel==1 && boundary.ring_memory.empty(), "wrong/busy ring setup");
+    boundary.ring_memory.resize(slots, std::vector<uint8_t>(bytes)); return 0;
+}
+extern "C" void* fpga_rx_ring_buffer(fpga_t*, unsigned slot) { return boundary.ring_memory.at(slot).data(); }
+extern "C" int fpga_rx_ring_submit(fpga_t*, unsigned slot, unsigned words) {
+    check(slot < boundary.ring_memory.size(), "invalid submitted slot");
+    for(auto entry:boundary.ring_pending) check(entry.first!=slot,"duplicate in-flight slot");
+    boundary.ring_pending.emplace_back(slot,words);return 0;
+}
+extern "C" int fpga_rx_ring_reap(fpga_t* fpga, fpga_rx_ring_req* req, unsigned timeout) {
+    check(!boundary.ring_pending.empty(),"reap without request");
+    auto entry=boundary.ring_pending.front();
+    auto result=fpga_dma_ch_mapped(fpga,1,2,entry.second,timeout);
+    if(result<0)return result;
+    boundary.ring_pending.pop_front();
+    std::memcpy(boundary.ring_memory[entry.first].data(),boundary.mapped.data(),result*4);
+    *req={};req->slot=entry.first;req->length_dw=result;return 0;
+}
+extern "C" int fpga_rx_ring_close(fpga_t*) {
+    if(!boundary.ring_pending.empty()){errno=EBUSY;return -1;}
+    boundary.ring_memory.clear();return 0;
+}
+
+extern "C" int fpga_tx_ring_setup(fpga_t*,unsigned ch,unsigned slots,unsigned bytes) {
+    if(!boundary.tx_queue_available){errno=EOPNOTSUPP;return -1;}
+    check(ch==1 && slots>=2,"wrong TX queue setup");
+    boundary.tx_memory.assign(slots,std::vector<uint8_t>(bytes));return 0;
+}
+extern "C" void* fpga_tx_ring_buffer(fpga_t*,unsigned slot) {return boundary.tx_memory.at(slot).data();}
+extern "C" int fpga_tx_ring_submit(fpga_t*,unsigned slot,unsigned words) {
+    for(const auto& entry:boundary.tx_pending)check(entry.first!=slot,"TX slot resubmitted while DMA owned");
+    boundary.tx_pending.push_back({slot,words});return 0;
+}
+extern "C" int fpga_tx_ring_reap(fpga_t* f,fpga_rx_ring_req* r,unsigned timeout) {
+    check(!boundary.tx_pending.empty(),"TX reap without submit");
+    const auto req=boundary.tx_pending.front();boundary.tx_pending.pop_front();
+    if (boundary.tx_cancel_settled) {
+        boundary.tx_cleanup_trace.push_back(101);
+        *r={};r->slot=req.first;r->error=-ECANCELED;return 0;
+    }
+    std::memcpy(boundary.tx_mapped.data(),boundary.tx_memory.at(req.first).data(),req.second*4);
+    const auto result=fpga_dma_ch_mapped(f,1,3,req.second,timeout);
+    if(result<0)return -1;
+    *r={};r->slot=req.first;r->length_dw=result;return 0;
+}
+extern "C" int fpga_tx_ring_close(fpga_t*) {
+    if (boundary.tx_cancel_enabled) boundary.tx_cleanup_trace.push_back(102);
+    check(boundary.tx_pending.empty(),"TX queue closed before DMA completion");boundary.tx_memory.clear();return 0;
+}
+
+#ifdef IQTAXI_HAS_U230_CANCEL
+extern "C" int fpga_ring_cancel_query(fpga_t*,unsigned direction,fpga_ring_cancel_req* r) {
+    if (!boundary.tx_cancel_enabled) {errno=ENOTTY;return -1;}
+    check(direction==1,"unexpected ring query");
+    *r={};r->generation=42;return 0;
+}
+extern "C" int fpga_ring_cancel_all(fpga_t*,unsigned direction,unsigned generation,unsigned timeout,
+                                    fpga_ring_cancel_req* r) {
+    check(direction==1 && generation==42 && timeout>0,"invalid settlement request");
+    boundary.tx_cleanup_trace.push_back(100);
+    if(boundary.tx_cancel_timeout){errno=ETIMEDOUT;return -1;}
+    boundary.tx_cancel_settled=true;
+    *r={};r->generation=generation;r->settled=1;r->status=8;return 0;
+}
+#endif

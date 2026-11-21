@@ -1,0 +1,65 @@
+ M docs/U230_CLOCK_REFERENCE.md
+ M docs/U230_TIME_PPS.md
+ M docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md
+ M docs/superpowers/plans/2026-11-10-u230-iq-stream.md
+ M docs/superpowers/specs/2026-11-07-u230-peripheral-integration-design.md
+ M docs/superpowers/specs/2026-11-07-u230-sdr-design.md
+ M docs/superpowers/specs/2026-11-10-u230-iq-stream-design.md
+ M fpga/u230/rtl/u230_clock_discipline.v
+ M fpga/u230/rtl/u230_pps_input.v
+ M fpga/u230/rtl/u230_reference_control.v
+ M fpga/u230/scripts/run_sim.sh
+ M fpga/u230/scripts/sources.tcl
+ M fpga/u230/tb/u230_clock_discipline_tb.sv
+ M fpga/u230/tb/u230_clock_model_tb.sv
+ M fpga/u230/tb/u230_reference_control_tb.sv
+ M fpga/u230/tb/u230_time_control_tb.sv
+?? docs/U230_STATUS.md
+?? docs/superpowers/plans/2026-11-17-u230-pps-discipline.md
+?? fpga/u230/rtl/u230_pps_qualifier.v
+?? fpga/u230/tb/u230_clock_noise_tb.sv
+?? fpga/u230/tb/u230_clock_pipeline_tb.sv
+?? fpga/u230/tb/u230_clock_retention_tb.sv
+?? fpga/u230/tb/u230_pps_qualifier_tb.sv
+?? tight_setup_hold_pins.txt
+?? verification/u230/evidence/P3/c2h-completion-trace-20261116-145557/
+?? verification/u230/evidence/P3/channel-mode-20261112/
+?? verification/u230/evidence/P3/channel-mode-board-20261113-092433/
+?? verification/u230/evidence/P3/channel-mode-build-20261112/
+?? verification/u230/evidence/P3/clock-discipline-design-20261114-160411/
+?? verification/u230/evidence/P3/clock-discipline-impl-20261114-162555/
+?? verification/u230/evidence/P3/cpld-bit31-20261116-184304/
+?? verification/u230/evidence/P3/ettus-head-fifo-20261116-175941/
+?? verification/u230/evidence/P3/fifo-ettus-review-20261116-174628/
+?? verification/u230/evidence/P3/gps-pps-stability-20261116-204246/
+?? verification/u230/evidence/P3/gui-rebuild-board-20261113-152545/
+?? verification/u230/evidence/P3/iqtaxi-documentation-20261117/
+?? verification/u230/evidence/P3/latest-c2h-completion-trace.txt
+?? verification/u230/evidence/P3/latest-clock-discipline-design.txt
+?? verification/u230/evidence/P3/latest-clock-discipline-impl.txt
+?? verification/u230/evidence/P3/latest-cpld-bit31.txt
+?? verification/u230/evidence/P3/latest-ettus-head-fifo.txt
+?? verification/u230/evidence/P3/latest-gps-pps-stability.txt
+?? verification/u230/evidence/P3/latest-gui-rebuild-evidence.txt
+?? verification/u230/evidence/P3/latest-netlist-stability.txt
+?? verification/u230/evidence/P3/latest-powercycle-debug.txt
+?? verification/u230/evidence/P3/latest-pps-discipline.txt
+?? verification/u230/evidence/P3/latest-rtl-standards-audit.txt
+?? verification/u230/evidence/P3/latest-rtl-standards-fix.txt
+?? verification/u230/evidence/P3/latest-time-reference-validation.txt
+?? verification/u230/evidence/P3/latest-tx-diagnosis.txt
+?? verification/u230/evidence/P3/latest-tx-reset-rtl-audit.txt
+?? verification/u230/evidence/P3/latest-tx-rtl-metadata.txt
+?? verification/u230/evidence/P3/latest-user-rebuild-retest.txt
+?? verification/u230/evidence/P3/netlist-stability-20261116-093007/
+?? verification/u230/evidence/P3/powercycle-debug-20261114-140447/
+?? verification/u230/evidence/P3/pps-discipline-20261117-093606/
+?? verification/u230/evidence/P3/rtl-standards-audit-20261113-200335/
+?? verification/u230/evidence/P3/rtl-standards-fix-20261113-201910/
+?? verification/u230/evidence/P3/time-pps-20261113/
+?? verification/u230/evidence/P3/time-reference-validation-20261114-153243/
+?? verification/u230/evidence/P3/timed-rx-20261113/
+?? verification/u230/evidence/P3/tx-diagnosis-20261113-154627/
+?? verification/u230/evidence/P3/tx-reset-rtl-audit-20261113-190328/
+?? verification/u230/evidence/P3/tx-rtl-metadata-20261113-193027/
+?? verification/u230/evidence/P3/user-rebuild-retest-20261116-134318/

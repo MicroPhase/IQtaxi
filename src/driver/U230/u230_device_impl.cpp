@@ -1,0 +1,110 @@
+#include "u230_device_impl.hpp"
+#include "u230_discovery.hpp"
+#include "u230_rx_streamer.hpp"
+
+#include <stdexcept>
+#include <cmath>
+#include <string>
+
+namespace {
+[[noreturn]] void unsupported(const char* operation)
+{
+    throw std::runtime_error(std::string("U230 ") + operation +
+                             " is not supported by the current Device backend");
+}
+}
+
+namespace sdr { namespace driver {
+
+u230_device_impl::u230_device_impl(const std::string& address)
+    : u230_device_capabilities(u230::parse_fpga_id(address)),
+      _fpga_id(u230::parse_fpga_id(address)),
+      _address(std::to_string(_fpga_id))
+{
+    // U230ControlDevice already owns the canonical ID-based exclusive lease
+    // and verifies GET_INFO. Do not pre-probe or acquire a second Device lease.
+}
+
+u230_device_impl::~u230_device_impl() = default;
+int u230_device_impl::fpga_id() const noexcept { return _fpga_id; }
+const std::string& u230_device_impl::address() const noexcept { return _address; }
+const api::U230ControlInfo& u230_device_impl::control_info() const { return _control->info(); }
+std::string u230_device_impl::get_device_name() { return "U230"; }
+const api::DeviceProfile& u230_device_impl::get_profile() const { return api::u230_pcie_profile(); }
+api::rx_streamer::sptr u230_device_impl::get_rx_stream()
+{
+#ifdef IQTAXI_HAS_U230_RX_STOP
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    if (auto stream = _rx_stream.lock()) return stream;
+    const auto caps = getStreamCapabilities();
+    if (!caps.finite_rx || !(caps.rx_features & 0x4000)) unsupported("RX streamer");
+    auto stream = std::make_shared<u230_rx_streamer>(
+        [control = _control](const auto& options, const auto& stop, const auto& consume, const auto& armed) {
+            control->receiveRxUntilStopped(options, stop, std::chrono::milliseconds(1000), consume, armed);
+        },
+        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2);
+    _rx_stream = stream;
+    return stream;
+#else
+    unsupported("RX streamer");
+#endif
+}
+api::tx_streamer::sptr u230_device_impl::get_tx_stream() { unsupported("TX streamer"); }
+uint64_t u230_device_impl::getTimeTicks() { return getTimeContext().snapshot.tick; }
+void u230_device_impl::setTimestamp(uint64_t tick, uint32_t mode) {
+    if(mode==0) setTimeNow(tick);
+    else if(mode==1) (void)armTimeNextPps(tick);
+    else throw std::invalid_argument("U230 timestamp mode must be 0 (now) or 1 (next PPS)");
+}
+void u230_device_impl::set_channel_enable(uint32_t) { unsupported("channel configuration"); }
+namespace {
+void validate_channel(size_t c) {
+    if(c>1) throw std::invalid_argument("U230 physical channel must be 0 or 1");
+}
+}
+uint32_t u230_device_impl::getSampleRate() { return getRfConfiguration().sample_rate_hz; }
+void u230_device_impl::setSampleRate(double rate) {
+    if(!std::isfinite(rate) || rate<2083334 || rate>61440000 || std::floor(rate)!=rate)
+        throw std::invalid_argument("U230 sample rate requires an integer 2083334..61440000 Hz");
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    auto config=getRfConfiguration();config.sample_rate_hz=static_cast<uint32_t>(rate);configureRf(config);
+}
+void u230_device_impl::set_rx_freq(uint64_t frequency, size_t channel) {
+    validate_channel(channel);
+    if(frequency<70000000 || frequency>6000000000ULL || (frequency&1))
+        throw std::invalid_argument("U230 RX LO requires 70 MHz..6 GHz in 2 Hz steps");
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    auto config=getRfConfiguration();config.rx_lo_hz=frequency;configureRf(config);
+}
+void u230_device_impl::set_tx_freq(uint64_t frequency, size_t channel) {
+    validate_channel(channel);
+    if(frequency<47000000 || frequency>6000000000ULL || (frequency&1))
+        throw std::invalid_argument("U230 TX LO requires 47 MHz..6 GHz in 2 Hz steps");
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    auto config=getRfConfiguration();config.tx_lo_hz=frequency;configureRf(config);
+}
+uint64_t u230_device_impl::get_rx_freq(size_t channel) { validate_channel(channel);return getRfConfiguration().rx_lo_hz; }
+uint64_t u230_device_impl::get_tx_freq(size_t channel) { validate_channel(channel);return getRfConfiguration().tx_lo_hz; }
+uint32_t u230_device_impl::get_rx_gain(size_t channel) {
+    validate_channel(channel);const auto gain=getRfConfiguration().rx_gain_db[channel];
+    if(gain<0) throw std::range_error("negative U230 RX gain requires signed capability API");
+    return static_cast<uint32_t>(gain);
+}
+uint32_t u230_device_impl::get_tx_atten(size_t channel) {
+    validate_channel(channel);const auto atten=getRfConfiguration().tx_attenuation_mdB[channel];
+    if(atten%1000) throw std::range_error("fractional U230 TX dB requires milli-dB capability API");
+    return atten/1000;
+}
+void u230_device_impl::set_rx_gain(uint32_t gain, size_t channel) {
+    validate_channel(channel);if(gain>77) throw std::invalid_argument("U230 RX gain exceeds 77 dB");
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    auto config=getRfConfiguration();config.rx_gain_db[channel]=gain;configureRf(config);
+}
+void u230_device_impl::set_tx_atten(uint32_t attenuation, size_t channel) {
+    validate_channel(channel);if(attenuation>89) throw std::invalid_argument("U230 legacy attenuation requires integer 0..89 dB");
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    auto config=getRfConfiguration();config.tx_attenuation_mdB[channel]=attenuation*1000;configureRf(config);
+}
+void u230_device_impl::set_dma_mode(uint32_t) { unsupported("DMA mode selection"); }
+
+}} // namespace sdr::driver

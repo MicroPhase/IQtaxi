@@ -12,12 +12,13 @@ template<class F>void rejects(F f){bool failed=false;try{f();}catch(const std::e
 struct FakeDMA {
     std::vector<uint8_t> memory = std::vector<uint8_t>(1024*1024);
     unsigned calls=0, next_packet=0, channels=1;
+    uint64_t first_tick=10000;
     bool started=false, fail_second=false, corrupt_tick=false;
     int dma(unsigned bytes) {
         check(started,"DMA before ARM");++calls;
         if(fail_second && calls==2)return -1;
         for(unsigned offset=0;offset<bytes;offset+=4096){
-            encode_iq_header(memory.data()+offset,false,{4096,0xa0,uint16_t(next_packet),10000ull+next_packet*(1020/channels)+(corrupt_tick && next_packet==1 ? 1 : 0)});
+            encode_iq_header(memory.data()+offset,false,{4096,0xa0,uint16_t(next_packet),first_tick+next_packet*(1020/channels)+(corrupt_tick && next_packet==1 ? 1 : 0)});
             for(unsigned n=16;n<4096;n+=4)iq_store_le(memory.data()+offset+n,next_packet,4);
             ++next_packet;
         }
@@ -36,12 +37,23 @@ int main(){try{
     options.channel_mask=3;fake=FakeDMA{};fake.channels=2;
     report=run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});
     check(report.samples_per_channel==102000 && report.last_tick==111999,"dual tick accounting");
-    options.channel_mask=2;unsigned touched=0;
+    options.channel_mask=2;fake=FakeDMA{};
+    report=run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});
+    check(report.samples_per_channel==204000 && report.last_tick==213999,"RX2 single tick accounting");
+    options.timed_start=true; options.start_tick=10000;fake=FakeDMA{};
+    report=run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});
+    check(report.first_tick==options.start_tick,"scheduled legacy pump tick");
+    ++options.start_tick;fake=FakeDMA{};
+    rejects([&]{run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});});
+    options.timed_start=false;
+    options.channel_mask=0x10002;unsigned touched=0;
     rejects([&]{run_rx_dma_pump(options,fake.memory.data(),[&](unsigned){++touched;return 0;},[&]{++touched;},{});});
     check(!touched,"invalid configuration touched hardware");
     options.channel_mask=1;fake=FakeDMA{};fake.fail_second=true;
     rejects([&]{run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});});
     check(fake.calls==2,"failed DMA was retried or mapping reused");
+    fake=FakeDMA{};fake.first_tick=UINT64_MAX-1019;
+    rejects([&]{run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});});
     fake=FakeDMA{};fake.corrupt_tick=true;
     rejects([&]{run_rx_dma_pump(options,fake.memory.data(),[&](unsigned n){return fake.dma(n);},[&]{fake.started=true;},{});});
     fake=FakeDMA{};

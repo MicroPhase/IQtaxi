@@ -1,0 +1,138 @@
+Consolidate compiler generated dependencies of target u230_channel_mode_test
+Consolidate compiler generated dependencies of target u230_iq_protocol_test
+Consolidate compiler generated dependencies of target u230_tx_queued_pump_test
+Consolidate compiler generated dependencies of target u230_capture_metadata_test
+Consolidate compiler generated dependencies of target u230_stream_lifecycle_test
+Consolidate compiler generated dependencies of target iqtaxi_clock_reference_test
+Consolidate compiler generated dependencies of target u230_rx_queued_pump_test
+Consolidate compiler generated dependencies of target sdr_core
+[  6%] Built target u230_iq_protocol_test
+[  6%] Built target u230_tx_queued_pump_test
+[  6%] Building CXX object src/driver/CMakeFiles/u230_stream_lifecycle_test.dir/__/__/tests/u230_stream_lifecycle_test.cpp.o
+[  7%] Built target iqtaxi_clock_reference_test
+[  9%] Built target u230_capture_metadata_test
+[  8%] Built target sdr_core
+[ 10%] Built target u230_rx_queued_pump_test
+[ 10%] Built target u230_channel_mode_test
+Consolidate compiler generated dependencies of target u230_control_protocol_test
+Consolidate compiler generated dependencies of target u230_rx_dma_pump_test
+Consolidate compiler generated dependencies of target ANTSDRUtil
+Consolidate compiler generated dependencies of target u230_peripheral_control_test
+Consolidate compiler generated dependencies of target iqtaxi_firmware_update_gui
+[ 14%] Built target u230_peripheral_control_test
+[ 14%] Built target u230_rx_dma_pump_test
+[ 14%] Built target u230_control_protocol_test
+[ 15%] Built target ANTSDRUtil
+[ 20%] Built target iqtaxi_firmware_update_gui
+Consolidate compiler generated dependencies of target sdr_driver
+[ 40%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_ad9361_init_test
+Consolidate compiler generated dependencies of target ad9361_noos_context_test
+Consolidate compiler generated dependencies of target u230_rf_path_test
+Consolidate compiler generated dependencies of target u230_device_factory_test
+Consolidate compiler generated dependencies of target e100_test
+Consolidate compiler generated dependencies of target u230_device_capabilities_test
+[ 47%] Built target e100_test
+[ 47%] Built target u230_device_factory_test
+[ 45%] Built target u230_ad9361_init_test
+[ 45%] Built target ad9361_noos_context_test
+[ 47%] Built target u230_rf_path_test
+[ 45%] Building CXX object src/driver/CMakeFiles/u230_device_capabilities_test.dir/__/__/tests/u230_device_capabilities_test.cpp.o
+Consolidate compiler generated dependencies of target u230_noos_platform_test
+Consolidate compiler generated dependencies of target e100_tx_harmonic_test
+Consolidate compiler generated dependencies of target e100_record_iq_test
+Consolidate compiler generated dependencies of target e100_replay_iq_test
+Consolidate compiler generated dependencies of target e100_full_duplex_test
+Consolidate compiler generated dependencies of target e100_control_stress_test
+[ 53%] Built target e100_control_stress_test
+[ 53%] Built target e100_record_iq_test
+[ 53%] Built target e100_tx_harmonic_test
+[ 53%] Built target e100_full_duplex_test
+[ 53%] Built target e100_replay_iq_test
+[ 53%] Built target u230_noos_platform_test
+Consolidate compiler generated dependencies of target e206_iq_example
+Consolidate compiler generated dependencies of target e200_iq_example
+Consolidate compiler generated dependencies of target e200_record_iq_test
+Consolidate compiler generated dependencies of target e200_dual_rx_capture
+Consolidate compiler generated dependencies of target e200_replay_iq_test
+Consolidate compiler generated dependencies of target e100_rate_switch_probe
+[ 58%] Built target e200_replay_iq_test
+[ 58%] Built target e200_iq_example
+[ 58%] Built target e200_dual_rx_capture
+[ 58%] Built target e200_record_iq_test
+[ 59%] Built target e206_iq_example
+[ 60%] Built target e100_rate_switch_probe
+Consolidate compiler generated dependencies of target m300_discovery_probe
+Consolidate compiler generated dependencies of target m300_discovery_protocol_test
+Consolidate compiler generated dependencies of target e206_record_iq_test
+Consolidate compiler generated dependencies of target m300_xdma_smoke
+Consolidate compiler generated dependencies of target e206_replay_iq_test
+Consolidate compiler generated dependencies of target m300_iqtaxi_rx_example
+[ 66%] Built target m300_discovery_probe
+[ 66%] Built target e206_replay_iq_test
+[ 66%] Built target m300_discovery_protocol_test
+[ 66%] Built target e206_record_iq_test
+[ 66%] Built target m300_xdma_smoke
+[ 67%] Built target m300_iqtaxi_rx_example
+Consolidate compiler generated dependencies of target m300_iqtaxi_tx_example
+Consolidate compiler generated dependencies of target m300_iqtaxi_2r2t_test
+Consolidate compiler generated dependencies of target m300_rx_iq_probe
+Consolidate compiler generated dependencies of target m300_rx_stream_probe
+Consolidate compiler generated dependencies of target m300_tx_iq_probe
+[ 72%] Built target m300_rx_iq_probe
+[ 72%] Built target m300_iqtaxi_2r2t_test
+[ 72%] Built target m300_iqtaxi_tx_example
+[ 72%] Built target m300_rx_stream_probe
+Consolidate compiler generated dependencies of target m300_ad9361_spi_probe
+[ 73%] Built target m300_tx_iq_probe
+Consolidate compiler generated dependencies of target m300_ad9361_status_probe
+Consolidate compiler generated dependencies of target u230_tx_duplex
+Consolidate compiler generated dependencies of target u230_rf_stream
+Consolidate compiler generated dependencies of target m300_flash_update
+Consolidate compiler generated dependencies of target m300_ad9361_init_probe
+[ 74%] Built target m300_ad9361_spi_probe
+[ 79%] Built target m300_flash_update
+[ 79%] Built target u230_rf_stream
+[ 79%] Built target m300_ad9361_status_probe
+[ 79%] Built target u230_tx_duplex
+[ 79%] Built target m300_ad9361_init_probe
+Consolidate compiler generated dependencies of target u230_ctrl_smoke
+Consolidate compiler generated dependencies of target u230_rx_stream
+Consolidate compiler generated dependencies of target u230_reference
+Consolidate compiler generated dependencies of target u230_ad9361_init
+Consolidate compiler generated dependencies of target u230_rx_capture
+Consolidate compiler generated dependencies of target u230_peripheral_smoke
+[ 82%] Built target u230_ad9361_init
+[ 82%] Built target u230_reference
+[ 84%] Built target u230_ctrl_smoke
+[ 85%] Built target u230_rx_capture
+[ 86%] Built target u230_rx_stream
+[ 87%] Built target u230_peripheral_smoke
+Consolidate compiler generated dependencies of target e100_gui
+Consolidate compiler generated dependencies of target m300_iq_gui
+[ 92%] Built target e100_gui
+[ 97%] Built target m300_iq_gui
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp: In function ‘int main()’:
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:107:26: error: ‘status_busy’ is not a member of ‘p’; did you mean ‘status_ok’?
+  107 |     failed_axi_status=p::status_busy;
+      |                          ^~~~~~~~~~~
+      |                          status_ok
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:108:11: error: ‘U230RemoteError’ was not declared in this scope
+  108 |     fails<U230RemoteError>([&]{c->getStreamCapabilities();},"BUSY hidden as absent capability");
+      |           ^~~~~~~~~~~~~~~
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:108:27: error: no matching function for call to ‘fails<<expression error> >(main()::<lambda()>, const char [33])’
+  108 |     fails<U230RemoteError>([&]{c->getStreamCapabilities();},"BUSY hidden as absent capability");
+      |     ~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:18:47: note: candidate: ‘template<class E, class F> void {anonymous}::fails(F, const char*)’
+   18 | template<class E=std::exception,class F> void fails(F f,const char* m){try{f();}catch(const E&){return;}throw std::runtime_error(m);}
+      |                                               ^~~~~
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:18:47: note:   template argument deduction/substitution failed:
+/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_device_capabilities_test.cpp:108:27: error: template argument 1 is invalid
+  108 |     fails<U230RemoteError>([&]{c->getStreamCapabilities();},"BUSY hidden as absent capability");
+      |     ~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+gmake[2]: *** [src/driver/CMakeFiles/u230_device_capabilities_test.dir/build.make:76：src/driver/CMakeFiles/u230_device_capabilities_test.dir/__/__/tests/u230_device_capabilities_test.cpp.o] 错误 1
+gmake[1]: *** [CMakeFiles/Makefile2:626：src/driver/CMakeFiles/u230_device_capabilities_test.dir/all] 错误 2
+gmake[1]: *** 正在等待未完成的任务....
+[ 98%] Linking CXX executable u230_stream_lifecycle_test
+[ 98%] Built target u230_stream_lifecycle_test
+gmake: *** [Makefile:146：all] 错误 2

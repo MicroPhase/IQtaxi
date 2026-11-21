@@ -1,0 +1,53 @@
+{
+  "local-registration-red": {
+    "build_args": [
+      "g++",
+      "-std=c++17",
+      "-DIQTAXI_TEST_U230_ENABLED=1",
+      "-I.",
+      "-Iinclude",
+      "-Isrc/driver",
+      "-Isrc/driver/M300",
+      "-Isrc/driver/M300/noos_ad9361",
+      "-Isrc/driver/M300/noos_ad9361/vendor/ad9361",
+      "-Isrc/driver/M300/noos_ad9361/vendor/no_os",
+      "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/registration-replay.cpp",
+      "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/factory-before.cpp",
+      "-Lbuild/u230-integration/src/driver",
+      "-Lbuild/u230-integration/src/core",
+      "-lsdr_driver",
+      "-lsdr_core",
+      "-Wl,--export-dynamic",
+      "-o",
+      "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/local-registration-red"
+    ],
+    "expected_returncode": 1,
+    "returncode": 1,
+    "output": "FAIL_LOCAL_FACTORY_REGISTRATION U230 is missing from Device::makeDevice\n"
+  },
+  "local-registration-green": {
+    "build_args": [
+      "g++",
+      "-std=c++17",
+      "-DIQTAXI_TEST_U230_ENABLED=1",
+      "-I.",
+      "-Iinclude",
+      "-Isrc/driver",
+      "-Isrc/driver/M300",
+      "-Isrc/driver/M300/noos_ad9361",
+      "-Isrc/driver/M300/noos_ad9361/vendor/ad9361",
+      "-Isrc/driver/M300/noos_ad9361/vendor/no_os",
+      "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/registration-replay.cpp",
+      "-Lbuild/u230-integration/src/driver",
+      "-Lbuild/u230-integration/src/core",
+      "-lsdr_driver",
+      "-lsdr_core",
+      "-Wl,--export-dynamic",
+      "-o",
+      "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task1/local-registration-green"
+    ],
+    "expected_returncode": 0,
+    "returncode": 0,
+    "output": "PASS_LOCAL_FACTORY_REGISTRATION\n"
+  }
+}

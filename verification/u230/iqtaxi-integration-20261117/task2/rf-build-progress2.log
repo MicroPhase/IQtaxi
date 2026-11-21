@@ -1,0 +1,26 @@
+[ 12%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 16%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rx_streamer.cpp.o
+[ 16%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_tx_streamer.cpp.o
+[ 16%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E200/e200_impl.cpp.o
+[ 28%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E206/e206_impl.cpp.o
+[ 28%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_impl.cpp.o
+[ 28%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E100/e100_impl.cpp.o
+[ 36%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_control_device.cpp.o
+[ 36%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_impl.cpp.o
+[ 40%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_capabilities.cpp.o
+[ 40%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_impl.cpp.o
+[ 44%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_discovery.cpp.o
+[ 48%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 48%] Linking CXX shared library libsdr_driver.so
+[ 92%] Built target sdr_driver
+[ 96%] Building CXX object src/driver/CMakeFiles/u230_device_capabilities_test.dir/__/__/tests/u230_device_capabilities_test.cpp.o
+[100%] Linking CXX executable u230_device_capabilities_test
+[100%] Built target u230_device_capabilities_test
+[ 12%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 95%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_device_factory_test
+[ 95%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[100%] Linking CXX executable u230_device_factory_test
+[100%] Built target u230_device_factory_test

@@ -1,0 +1,42 @@
+[  8%] Building CXX object src/core/CMakeFiles/sdr_core.dir/chdr_header.cpp.o
+[  4%] Building CXX object src/core/CMakeFiles/sdr_core.dir/time_spec.cpp.o
+[  4%] Building CXX object src/core/CMakeFiles/sdr_core.dir/udp_zero_copy.cpp.o
+[  8%] Building CXX object src/core/CMakeFiles/sdr_core.dir/zero_copy.cpp.o
+[ 12%] Building CXX object src/core/CMakeFiles/sdr_core.dir/xdma_zero_copy.cpp.o
+[ 16%] Linking CXX shared library libsdr_core.so
+[ 16%] Built target sdr_core
+[ 20%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E206/e206_impl.cpp.o
+[ 20%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E100/e100_impl.cpp.o
+[ 25%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E200/e200_impl.cpp.o
+[ 25%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_discover.cpp.o
+[ 29%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_impl.cpp.o
+[ 29%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_ad9361_ctrl.cpp.o
+[ 33%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_noos_platform.cpp.o
+[ 37%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rf_ctrl.cpp.o
+[ 37%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rx_streamer.cpp.o
+[ 41%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_tx_streamer.cpp.o
+[ 41%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_ctrl.cpp.o
+[ 45%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_discovery.cpp.o
+[ 50%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_impl.cpp.o
+[ 54%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_control_device.cpp.o
+[ 54%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_ad9361_controller.cpp.o
+[ 58%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_noos_platform.cpp.o
+[ 58%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/ad9361/noos_platform.cpp.o
+[ 62%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 62%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/transport/local_ctrl.cpp.o
+[ 66%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361.c.o
+[ 70%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_api.c.o
+[ 70%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_conv.c.o
+[ 75%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_util.c.o
+[ 75%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/delay.c.o
+[ 79%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_gpio.c.o
+[ 83%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_util.c.o
+[ 87%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_adc_core.c.o
+[ 87%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_dac_core.c.o
+[ 91%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_ad9361_defaults.c.o
+[ 91%] Building C object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_ad9361_defaults.c.o
+[ 95%] Linking CXX shared library libsdr_driver.so
+[ 95%] Built target sdr_driver
+[100%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[100%] Linking CXX executable u230_device_factory_test
+[100%] Built target u230_device_factory_test

@@ -1,0 +1,176 @@
+[  5%] Building CXX object src/core/CMakeFiles/sdr_core.dir/chdr_header.cpp.o
+[  5%] Building CXX object src/driver/CMakeFiles/u230_rx_queued_pump_test.dir/__/__/tests/u230_rx_queued_pump_test.cpp.o
+[  5%] Building CXX object src/driver/CMakeFiles/u230_capture_metadata_test.dir/__/__/tests/u230_capture_metadata_test.cpp.o
+[  5%] Building CXX object src/driver/CMakeFiles/u230_rx_dma_pump_test.dir/__/__/tests/u230_rx_dma_pump_test.cpp.o
+[  5%] Building CXX object src/driver/CMakeFiles/u230_channel_mode_test.dir/__/__/tests/u230_channel_mode_test.cpp.o
+[  6%] Building CXX object src/driver/CMakeFiles/u230_tx_queued_pump_test.dir/__/__/tests/u230_tx_queued_pump_test.cpp.o
+[  8%] Building CXX object src/driver/CMakeFiles/iqtaxi_clock_reference_test.dir/__/__/tests/clock_reference_test.cpp.o
+[  8%] Building CXX object src/driver/CMakeFiles/u230_iq_protocol_test.dir/__/__/tests/u230_iq_protocol_test.cpp.o
+[  9%] Building CXX object src/core/CMakeFiles/sdr_core.dir/time_spec.cpp.o
+[  9%] Linking CXX executable u230_capture_metadata_test
+[  9%] Linking CXX executable u230_iq_protocol_test
+[ 10%] Linking CXX executable u230_channel_mode_test
+[ 10%] Built target u230_capture_metadata_test
+[ 10%] Built target u230_iq_protocol_test
+[ 10%] Building CXX object src/core/CMakeFiles/sdr_core.dir/zero_copy.cpp.o
+[ 11%] Building CXX object src/driver/CMakeFiles/u230_control_protocol_test.dir/__/__/tests/u230_control_protocol_test.cpp.o
+[ 11%] Built target u230_channel_mode_test
+[ 12%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/tools/iqtaxi_firmware_update_gui.cpp.o
+[ 12%] Building CXX object src/plugin/CMakeFiles/ANTSDRUtil.dir/ANTSDRUtil.cpp.o
+[ 12%] Linking CXX executable u230_control_protocol_test
+[ 13%] Linking CXX executable iqtaxi_clock_reference_test
+[ 13%] Built target u230_control_protocol_test
+[ 13%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/imgui.cpp.o
+[ 13%] Built target iqtaxi_clock_reference_test
+[ 14%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/imgui_draw.cpp.o
+[ 15%] Building CXX object src/core/CMakeFiles/sdr_core.dir/udp_zero_copy.cpp.o
+[ 15%] Linking CXX executable u230_rx_queued_pump_test
+[ 15%] Built target u230_rx_queued_pump_test
+[ 16%] Building CXX object src/core/CMakeFiles/sdr_core.dir/xdma_zero_copy.cpp.o
+[ 17%] Linking CXX executable u230_tx_queued_pump_test
+[ 17%] Built target u230_tx_queued_pump_test
+[ 18%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/imgui_tables.cpp.o
+[ 19%] Linking CXX executable ANTSDRUtil
+[ 19%] Built target ANTSDRUtil
+[ 20%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/imgui_widgets.cpp.o
+[ 20%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/backends/imgui_impl_glfw.cpp.o
+[ 21%] Linking CXX shared library libsdr_core.so
+[ 22%] Building CXX object src/example/CMakeFiles/iqtaxi_firmware_update_gui.dir/third_party/imgui/backends/imgui_impl_opengl3.cpp.o
+[ 22%] Built target sdr_core
+[ 22%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E100/e100_impl.cpp.o
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E200/e200_impl.cpp.o
+[ 24%] Linking CXX executable u230_rx_dma_pump_test
+[ 24%] Built target u230_rx_dma_pump_test
+[ 25%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E206/e206_impl.cpp.o
+[ 26%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_discover.cpp.o
+[ 26%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_impl.cpp.o
+[ 27%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_ad9361_ctrl.cpp.o
+[ 28%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_noos_platform.cpp.o
+[ 29%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rf_ctrl.cpp.o
+[ 29%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rx_streamer.cpp.o
+[ 30%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_tx_streamer.cpp.o
+[ 31%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_ctrl.cpp.o
+[ 32%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_discovery.cpp.o
+[ 32%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_impl.cpp.o
+[ 33%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/ad9361/noos_platform.cpp.o
+[ 34%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 35%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/transport/local_ctrl.cpp.o
+[ 35%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361.c.o
+[ 36%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_api.c.o
+[ 37%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_conv.c.o
+[ 38%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_util.c.o
+[ 38%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/delay.c.o
+[ 39%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_gpio.c.o
+[ 40%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_util.c.o
+[ 41%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_adc_core.c.o
+[ 41%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_dac_core.c.o
+[ 42%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_ad9361_defaults.c.o
+[ 43%] Linking CXX shared library libsdr_driver.so
+[ 43%] Built target sdr_driver
+[ 44%] Building CXX object src/example/CMakeFiles/e100_record_iq_test.dir/e100/e100_record_iq_test.cpp.o
+[ 45%] Building CXX object src/driver/CMakeFiles/ad9361_noos_context_test.dir/__/__/tests/ad9361_noos_context_test.cpp.o
+[ 46%] Building CXX object src/example/CMakeFiles/e100_full_duplex_test.dir/e100/e100_full_duplex_test.cpp.o
+[ 47%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[ 48%] Building CXX object src/example/CMakeFiles/e100_tx_harmonic_test.dir/e100/e100_tx_harmonic_test.cpp.o
+[ 49%] Building CXX object src/example/CMakeFiles/e100_test.dir/e100/e100_test.cpp.o
+[ 50%] Linking CXX executable u230_device_factory_test
+[ 50%] Built target u230_device_factory_test
+[ 51%] Building CXX object src/example/CMakeFiles/e100_replay_iq_test.dir/e100/e100_replay_iq_test.cpp.o
+[ 51%] Linking CXX executable ad9361_noos_context_test
+[ 51%] Built target ad9361_noos_context_test
+[ 52%] Building CXX object src/example/CMakeFiles/e100_control_stress_test.dir/e100/e100_control_stress_test.cpp.o
+[ 52%] Linking CXX executable e100_record_iq_test
+[ 52%] Built target e100_record_iq_test
+[ 53%] Building CXX object src/example/CMakeFiles/e100_rate_switch_probe.dir/e100/e100_rate_switch_probe.cpp.o
+[ 54%] Building CXX object src/example/CMakeFiles/e200_iq_example.dir/e200/e200_iq_example.cpp.o
+[ 55%] Linking CXX executable iqtaxi_firmware_update_gui
+[ 55%] Built target iqtaxi_firmware_update_gui
+[ 56%] Building CXX object src/example/CMakeFiles/e200_dual_rx_capture.dir/e200/e200_dual_rx_capture.cpp.o
+[ 56%] Linking CXX executable e100_full_duplex_test
+[ 56%] Built target e100_full_duplex_test
+[ 57%] Linking CXX executable e100_replay_iq_test
+[ 58%] Building CXX object src/example/CMakeFiles/e200_record_iq_test.dir/e200/e200_record_iq_test.cpp.o
+[ 58%] Built target e100_replay_iq_test
+[ 59%] Building CXX object src/example/CMakeFiles/e200_replay_iq_test.dir/e200/e200_replay_iq_test.cpp.o
+[ 60%] Linking CXX executable e100_tx_harmonic_test
+[ 61%] Linking CXX executable e100_rate_switch_probe
+[ 61%] Built target e100_tx_harmonic_test
+[ 62%] Building CXX object src/example/CMakeFiles/e206_iq_example.dir/e206/e206_iq_example.cpp.o
+[ 62%] Built target e100_rate_switch_probe
+[ 63%] Building CXX object src/example/CMakeFiles/e206_record_iq_test.dir/e206/e206_record_iq_test.cpp.o
+[ 64%] Linking CXX executable e100_control_stress_test
+[ 64%] Built target e100_control_stress_test
+[ 65%] Building CXX object src/example/CMakeFiles/e206_replay_iq_test.dir/e206/e206_replay_iq_test.cpp.o
+[ 65%] Linking CXX executable e100_test
+[ 66%] Linking CXX executable e200_iq_example
+[ 66%] Built target e100_test
+[ 66%] Linking CXX executable e200_dual_rx_capture
+[ 66%] Building CXX object src/example/CMakeFiles/m300_xdma_smoke.dir/m300/m300_xdma_smoke.cpp.o
+[ 66%] Built target e200_iq_example
+[ 67%] Building CXX object src/example/CMakeFiles/m300_discovery_probe.dir/m300/m300_discovery_probe.cpp.o
+[ 67%] Built target e200_dual_rx_capture
+[ 68%] Building CXX object src/example/CMakeFiles/m300_discovery_protocol_test.dir/m300/m300_discovery_protocol_test.cpp.o
+[ 68%] Linking CXX executable e200_record_iq_test
+[ 68%] Built target e200_record_iq_test
+[ 69%] Building CXX object src/example/CMakeFiles/m300_iqtaxi_rx_example.dir/m300/m300_iqtaxi_rx_example.cpp.o
+[ 70%] Linking CXX executable m300_discovery_probe
+[ 70%] Linking CXX executable m300_discovery_protocol_test
+[ 70%] Built target m300_discovery_probe
+[ 70%] Building CXX object src/example/CMakeFiles/m300_iqtaxi_tx_example.dir/m300/m300_iqtaxi_tx_example.cpp.o
+[ 70%] Built target m300_discovery_protocol_test
+[ 71%] Building CXX object src/example/CMakeFiles/m300_iqtaxi_2r2t_test.dir/m300/m300_iqtaxi_2r2t_test.cpp.o
+[ 71%] Linking CXX executable e200_replay_iq_test
+[ 72%] Linking CXX executable m300_xdma_smoke
+[ 72%] Built target e200_replay_iq_test
+[ 73%] Building CXX object src/example/CMakeFiles/m300_rx_iq_probe.dir/m300/m300_rx_iq_probe.cpp.o
+[ 74%] Linking CXX executable e206_record_iq_test
+[ 74%] Linking CXX executable e206_replay_iq_test
+[ 74%] Built target m300_xdma_smoke
+[ 74%] Built target e206_record_iq_test
+[ 74%] Building CXX object src/example/CMakeFiles/m300_rx_stream_probe.dir/m300/m300_rx_stream_probe.cpp.o
+[ 75%] Building CXX object src/example/CMakeFiles/m300_tx_iq_probe.dir/m300/m300_tx_iq_probe.cpp.o
+[ 75%] Linking CXX executable e206_iq_example
+[ 75%] Built target e206_replay_iq_test
+[ 76%] Building CXX object src/example/CMakeFiles/m300_ad9361_spi_probe.dir/m300/m300_ad9361_spi_probe.cpp.o
+[ 76%] Built target e206_iq_example
+[ 77%] Building CXX object src/example/CMakeFiles/m300_ad9361_init_probe.dir/m300/m300_ad9361_init_probe.cpp.o
+[ 78%] Linking CXX executable m300_iqtaxi_rx_example
+[ 78%] Built target m300_iqtaxi_rx_example
+[ 79%] Building CXX object src/example/CMakeFiles/m300_ad9361_status_probe.dir/m300/m300_ad9361_status_probe.cpp.o
+[ 80%] Linking CXX executable m300_ad9361_spi_probe
+[ 80%] Built target m300_ad9361_spi_probe
+[ 81%] Building CXX object src/example/CMakeFiles/m300_flash_update.dir/m300/m300_flash_update.cpp.o
+[ 81%] Linking CXX executable m300_ad9361_init_probe
+[ 82%] Linking CXX executable m300_rx_stream_probe
+[ 82%] Built target m300_ad9361_init_probe
+[ 83%] Building CXX object src/example/CMakeFiles/e100_gui.dir/e100/e100_gui.cpp.o
+[ 83%] Built target m300_rx_stream_probe
+[ 84%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/m300/m300_iq_gui.cpp.o
+[ 85%] Linking CXX executable m300_iqtaxi_tx_example
+[ 86%] Linking CXX executable m300_tx_iq_probe
+[ 86%] Linking CXX executable m300_ad9361_status_probe
+[ 86%] Built target m300_iqtaxi_tx_example
+[ 86%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/imgui.cpp.o
+[ 86%] Built target m300_ad9361_status_probe
+[ 86%] Built target m300_tx_iq_probe
+[ 88%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/imgui.cpp.o
+[ 88%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/imgui_draw.cpp.o
+[ 89%] Linking CXX executable m300_iqtaxi_2r2t_test
+[ 89%] Built target m300_iqtaxi_2r2t_test
+[ 90%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/imgui_draw.cpp.o
+[ 91%] Linking CXX executable m300_rx_iq_probe
+[ 92%] Linking CXX executable m300_flash_update
+[ 92%] Built target m300_rx_iq_probe
+[ 92%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/imgui_tables.cpp.o
+[ 92%] Built target m300_flash_update
+[ 93%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/imgui_widgets.cpp.o
+[ 94%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/imgui_tables.cpp.o
+[ 95%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/backends/imgui_impl_glfw.cpp.o
+[ 96%] Building CXX object src/example/CMakeFiles/e100_gui.dir/third_party/imgui/backends/imgui_impl_opengl3.cpp.o
+[ 97%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/imgui_widgets.cpp.o
+[ 97%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/backends/imgui_impl_glfw.cpp.o
+[ 98%] Building CXX object src/example/CMakeFiles/m300_iq_gui.dir/third_party/imgui/backends/imgui_impl_opengl3.cpp.o
+[ 98%] Linking CXX executable e100_gui
+[ 98%] Built target e100_gui
+[100%] Linking CXX executable m300_iq_gui
+[100%] Built target m300_iq_gui

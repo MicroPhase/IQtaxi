@@ -2,6 +2,17 @@
 #include <array>
 #include <cstdint>
 namespace sdr { namespace api {
+// Requested/applied RF configuration; rate and each direction's LO/bandwidth
+// are shared by both physical channels. Signed RX dB, TX milli-dB.
+struct U230RfConfiguration {
+    uint32_t sample_rate_hz = 61440000;
+    uint64_t rx_lo_hz = 2400000000ULL, tx_lo_hz = 2400000000ULL;
+    uint32_t rx_bandwidth_hz = 56000000, tx_bandwidth_hz = 56000000;
+    uint32_t rx_port = 0, tx_port = 0;
+    std::array<int32_t,2> rx_gain_db{{20,20}};
+    std::array<uint32_t,2> tx_attenuation_mdB{{89750,89750}};
+    bool tx_enabled = false; // DAC zero by default; never enabled by a getter.
+};
 struct U230Ad9361Options {
     uint32_t reference_clk_hz = 40000000;
     uint32_t sample_rate_hz = 61440000;
@@ -9,6 +20,23 @@ struct U230Ad9361Options {
     uint64_t rx_lo_hz = 2400000000ULL;
     uint64_t tx_lo_hz = 2400000000ULL;
     uint32_t pn_observation_ms = 1000;
+};
+// Applied after initializeAd9361 and before starting either IQ direction.
+// LO, bandwidth and sample rate are set by U230Ad9361Options during init.
+struct U230RfStreamOptions {
+    uint32_t rx_port = 0; // AD9361 A/B/C balanced = 0/1/2; board mapping is external.
+    uint32_t tx_port = 0; // AD9361 TXA/TXB = 0/1.
+    std::array<int32_t,2> rx_gain_db{{20,20}}; // Manual gain; no-OS checks LO-specific limits.
+    std::array<uint32_t,2> tx_attenuation_mdB{{60000,60000}}; // 250 mdB steps.
+    bool tx_enable = false; // false selects DAC zero and 89.75 dB attenuation.
+};
+struct U230RfStreamReport {
+    uint64_t rx_lo_hz = 0, tx_lo_hz = 0;
+    uint32_t rx_bandwidth_hz = 0, tx_bandwidth_hz = 0;
+    uint32_t rx_port = 0, tx_port = 0, ensm_mode = 0;
+    std::array<int32_t,2> rx_gain_db{};
+    std::array<uint32_t,2> tx_attenuation_mdB{};
+    bool tx_enabled = false;
 };
 struct U230Ad9361Report {
     uint32_t sample_rate_hz = 0;

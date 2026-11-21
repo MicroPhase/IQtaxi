@@ -10,6 +10,10 @@ public:
     u230_ad9361_controller(const u230_ad9361_controller&) = delete;
     u230_ad9361_controller& operator=(const u230_ad9361_controller&) = delete;
     api::U230Ad9361Report initialize(const api::U230Ad9361Options&);
+    api::U230RfStreamReport configure_rf_stream(const api::U230RfStreamOptions&);
+    api::U230RfConfiguration read_rf_configuration();
+    api::U230RfConfiguration configure_rf(const api::U230RfConfiguration&);
+    void mute_rf_tx();
     bool initialized() const;
 private:
     class Impl;

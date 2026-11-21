@@ -1,0 +1,3 @@
+TX_DUPLEX BUILD_ID=2052203c mask=3 physical_pair=RX1+RX2/TX1+TX2
+DUPLEX_STOP_ABORT mask=3 order=both round=1 rx_requested=81781171265 rx_first=0 rx_last=0 rx_packets=0 checked=0 first_nonzero=0 last_nonzero=0 tx_requested=81787315265 tx_first=0 tx_last=0 tx_packets=0
+FAIL_TX_DUPLEX query U230 RX STOP ABI: Invalid argument

@@ -1,0 +1,100 @@
+-- GLOB mismatch!
+-- 
+-- ========== IQTAXI Build Configuration ==========
+-- Base features: core library, device driver, GUI, examples and utilities
+-- Plugin status (OFF = not built, ON = built):
+--   SoapySDR : OFF
+--   UHD      : OFF
+--   GNU Radio: OFF
+--   SDR++    : OFF
+--   SDRangel : OFF
+--   HDSDR    : OFF (also requires ENABLE_WIN=ON)
+-- To enable a plugin, re-run CMake from this build directory with one of:
+--   SoapySDR : cmake ../ -DENABLE_SOAPYSDR_IQTAXI=ON
+--   UHD      : cmake ../ -DENABLE_UHD_IQTAXI=ON
+--   GNU Radio: cmake ../ -DENABLE_GNURADIO_IQTAXI=ON
+--   SDR++    : cmake ../ -DENABLE_SDRPP_IQTAXI=ON -DSDRPP_ROOT=/path/to/SDRPlusPlus
+--   SDRangel : cmake ../ -DENABLE_SDRANGEL_IQTAXI=ON -DSDRANGEL_SOURCE_DIR=/path/to/sdrangel
+--   HDSDR    : cmake ../ -DENABLE_WIN=ON -DENABLE_HDSDR_IQTAXI=ON (Windows/MXE)
+-- Multiple -D options may be combined. Plugin dependencies must be installed separately.
+-- ================================================
+-- SDR include directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Core library include directories: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Performing Test U230_V3PCIE_HAS_MAPPED_DMA
+-- Performing Test U230_V3PCIE_HAS_MAPPED_DMA - Success
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration
+Consolidate compiler generated dependencies of target sdr_core
+[ 15%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 19%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E100/e100_impl.cpp.o
+[ 19%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E200/e200_impl.cpp.o
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_discover.cpp.o
+[ 23%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/E206/e206_impl.cpp.o
+[ 26%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/IQTAXI/iqtaxi_udp_impl.cpp.o
+[ 30%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_ad9361_ctrl.cpp.o
+[ 30%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_noos_platform.cpp.o
+[ 34%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rf_ctrl.cpp.o
+[ 38%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_rx_streamer.cpp.o
+[ 38%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_tx_streamer.cpp.o
+[ 42%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_ctrl.cpp.o
+[ 42%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_discovery.cpp.o
+[ 46%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/M300/m300_xdma_impl.cpp.o
+[ 50%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_ad9361_controller.cpp.o
+[ 50%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_control_device.cpp.o
+[ 53%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_device_impl.cpp.o
+[ 53%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_discovery.cpp.o
+[ 57%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_noos_platform.cpp.o
+[ 61%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/ad9361/noos_platform.cpp.o
+[ 61%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/device.cpp.o
+[ 65%] Building CXX object src/driver/CMakeFiles/sdr_driver.dir/transport/local_ctrl.cpp.o
+[ 65%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361.c.o
+[ 69%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_api.c.o
+[ 73%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_conv.c.o
+[ 73%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/ad9361_util.c.o
+[ 76%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/ad9361/delay.c.o
+[ 76%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_gpio.c.o
+[ 80%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/vendor/no_os/no_os_util.c.o
+[ 84%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_adc_core.c.o
+[ 84%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_axi_dac_core.c.o
+[ 88%] Building C object src/driver/CMakeFiles/sdr_driver.dir/M300/noos_ad9361/m300_ad9361_defaults.c.o
+[ 88%] Building C object src/driver/CMakeFiles/sdr_driver.dir/U230/u230_ad9361_defaults.c.o
+[ 92%] Linking CXX shared library libsdr_driver.so
+[ 92%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_device_factory_test
+[ 96%] Building CXX object src/driver/CMakeFiles/u230_device_factory_test.dir/__/__/tests/u230_device_factory_test.cpp.o
+[100%] Linking CXX executable u230_device_factory_test
+[100%] Built target u230_device_factory_test
+-- 
+-- ========== IQTAXI Build Configuration ==========
+-- Base features: core library, device driver, GUI, examples and utilities
+-- Plugin status (OFF = not built, ON = built):
+--   SoapySDR : OFF
+--   UHD      : OFF
+--   GNU Radio: OFF
+--   SDR++    : OFF
+--   SDRangel : OFF
+--   HDSDR    : OFF (also requires ENABLE_WIN=ON)
+-- To enable a plugin, re-run CMake from this build directory with one of:
+--   SoapySDR : cmake ../ -DENABLE_SOAPYSDR_IQTAXI=ON
+--   UHD      : cmake ../ -DENABLE_UHD_IQTAXI=ON
+--   GNU Radio: cmake ../ -DENABLE_GNURADIO_IQTAXI=ON
+--   SDR++    : cmake ../ -DENABLE_SDRPP_IQTAXI=ON -DSDRPP_ROOT=/path/to/SDRPlusPlus
+--   SDRangel : cmake ../ -DENABLE_SDRANGEL_IQTAXI=ON -DSDRANGEL_SOURCE_DIR=/path/to/sdrangel
+--   HDSDR    : cmake ../ -DENABLE_WIN=ON -DENABLE_HDSDR_IQTAXI=ON (Windows/MXE)
+-- Multiple -D options may be combined. Plugin dependencies must be installed separately.
+-- ================================================
+-- SDR include directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Core library include directories: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/
+-- Performing Test U230_V3PCIE_HAS_MAPPED_DMA
+-- Performing Test U230_V3PCIE_HAS_MAPPED_DMA - Success
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-integration
+Consolidate compiler generated dependencies of target sdr_core
+[ 15%] Built target sdr_core
+Consolidate compiler generated dependencies of target sdr_driver
+[ 92%] Built target sdr_driver
+Consolidate compiler generated dependencies of target u230_device_factory_test
+[100%] Built target u230_device_factory_test

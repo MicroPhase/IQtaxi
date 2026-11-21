@@ -1,0 +1,598 @@
+diff --git a/docs/U230_CLOCK_REFERENCE.md b/docs/U230_CLOCK_REFERENCE.md
+index 925e672..b4ecf81 100644
+--- a/docs/U230_CLOCK_REFERENCE.md
++++ b/docs/U230_CLOCK_REFERENCE.md
+@@ -1,4 +1,4 @@
+-# U230 clock 与 time reference（2026-11-14）
++# U230 clock 与 time reference（2026-11-17）
+ 
+ 当前工程沿用 `fpga/u230/build/iq_link_user_full_cdcfix_20261112/u230_sdr.xpr`；新增源通过 `sources.tcl`/`add_files` 进入同一个工程，沿用 `synth_1`/`impl_1`，通过证据目录保留旧产物。未经用户确认不提交。
+ 
+@@ -22,7 +22,7 @@ PPS 存在、控制环路锁定、本地 PLL/MMCM 锁定、GPS 接收机锁定
+ 
+ Mode：Disabled=0、MeasureOnly=1、Automatic=2、Manual=3。默认 Internal/Disabled/time None，不写 DAC。MeasureOnly 只测量，不锁定也不写 DAC。Automatic 首次明确配置时写给定默认码，随后按参考逐秒调整。Manual 写明确给定码。
+ 
+-复用 E200 调谐码域：默认 raw16=42580；LTC2630-LM12 接收高 12 位 2661。命令帧为 `{8'h30,raw16[15:4],4'h0}`。测量在 40 MHz 域，归一化原 200 MHz 参数：coarse=40、integral=5、proportional=10，分别等价于原 ×8、×64/64、×128/64 经 ×5 时钟单位换算。所有增益可配；每次最大步长默认 512 raw16，范围默认 0..65535。PI 使用差分式的位置 PI、显式宽有符号中间结果和输出饱和，避免无界积分。
++复用 E200 调谐码域：默认 raw16=42580；LTC2630-LM12 接收高 12 位 2661。命令帧为 `{8'h30,raw16[15:4],4'h0}`。测量在 40 MHz 域。2026-11-17 候选默认 coarse=40、integral=1、proportional=32；原已验证镜像 2052201b 的默认值仍为 40/5/10。新细调参数依据本板 DAC 步进响应选择，2052201e 已完成两轮 GPS 测量和三种 mask 的 GPS 自动驯服下定时双工验证。所有增益可配；每次最大步长默认 512 raw16，范围默认 0..65535。PI 使用差分式的位置 PI、显式宽有符号中间结果和输出饱和，避免无界积分。
+ 
+ 配置（包括 manual）、源切换必须在 RX/TX 停止、DMA 排空、FLUSH 完成后进行；定时任务或 PPS 校时 armed 期间拒绝。`setSyncSource()` 在一次硬件命令中提交 clock 配置和 time 源；完成等待两个邮箱 ACK。配置 ACK 表示配置/DAC 写帧执行完成，不表示参考锁定。
+ 
+@@ -85,3 +85,22 @@ u230_reference --run --set-next-pps 6144000000
+ 当前普通2052201b候选在原XDC四个BEL临时禁用后完成两轮构建及默认queued PCIe/SDR回归，最终normal2留在板上。验收包括三种mask各4GiB RX与各1GiB定时TX/数字回环，以及时间/内部PPS/实际GPS PPS/LTC2630控制链路。实际GPS自动闭环60秒中频率计数误差由-109收敛到约±1，但相位锁定标志未持续保持；长期锁定仍待调参与观测。模拟电压、绝对频率精度、UTC和RF相干未验收。外部PPS未接、10MHz仍未布线，不能宣称物理验收。
+ 
+ 最终LTC2630已恢复raw16=42580，参考Internal/Disabled、时间源Disabled；RX/TX空闲、RF静默。WNS仍-0.066ns，未完成全局时序签核。普通两轮实际配置载荷相同，属于本布局重复构建验证；物理资源规避尚待另一板卡等对照。完整候选SHA和证据见[本轮交接](handoffs/2026-11-16-u230-pcie-sdr-verification.md)。未提交代码。
++
++## 2026-11-17 PPS 保护与细调候选
++
++外部/GPS PPS 在各自目的时钟域经过原有双级同步后，要求连续 3 拍高电平才确认；确认后有 16 拍保护间隔，并且必须重新观察连续 3 拍低电平才能再次触发。复位、切源或启用时的持续高电平不会生成事件。该保护只拒绝短数字毛刺及短暂低电平造成的重复触发，不代替板级信号完整性检查，也不承诺拒绝持续更久的错误脉冲。内部单拍 PPS 和未来外部 10 MHz 计数路径不经过此脉宽过滤。
++
++**事件边界变化：** 相比原上升沿检测，外部/GPS 确认边界增加 2 个目的时钟周期；40 MHz 驯服域为 50 ns，时间服务域为 2 个 link clock（61.44 MSPS、245.76 MHz link 时约 8.14 ns）。同步器与样本边界量化延迟仍存在。`last_pps`、PPS 计数和下一 PPS 时间装载均使用同一确认事件，不平均或回填时间戳；两个时钟域独立采样，不宣称绝对同时或天线口对齐。
++
++细调使用有符号 Q8、系数 1/4 的相位/频率 EWMA。PI 结果先寄存，再在下一 40 MHz 拍限幅/累加并判断 DAC 更新；配置、复位或参考故障取消待执行修正。该流水增加 25 ns 控制延迟，不改变 PPS 时间事件边界。相位参与增量 PI，频率参与锁定判断；CSR 仍报告原始整数误差。DAC 命令内部保留 8 位小数，SPI 仍只发送 LTC2630 的有效 12 位，不能把内部小数描述为物理 DAC 精度。输出限幅和每步限幅继续有效，饱和清除锁定。
++
++| 状态判定 | 条件（40 MHz 周期） |
++|---|---|
++| 进入细调 | 原始频差连续 3 次在 ±1 内，仅空闲时作一次相位对齐 |
++| 进入锁定 | 滤后频差 ±1、滤后相差 ±2、原始频差 ±2，连续 lock_periods 次（默认 4） |
++| 退出锁定 | 原始频差超 ±4 或滤后相差超 ±8，连续 3 次 |
++| 退出细调重新捕获 | 原始频差超 ±8 或滤后相差超 ±16，连续 3 次，仅空闲时切换 |
++
++参考周期非法或超时仍立即清除相关状态并保持最后 DAC 码；活跃流中不作粗调或相位重对齐。锁定标志的稳定必须与原始频差、相差和 `last_pps` 间隔共同评估，不能仅因增加迟滞就宣称时钟更准确。
++
++已完成离线回归、执行器模型仿真和 2052201e 实板验证；末120秒2400次轮询持续fine/locked，原始频差−1..1、相差−4..3个40MHz周期，PPS间隔61439998..61440002 sample tick。三种mask在GPS自动驯服下各完成262144包定时双工。详细证据见 [最终报告](../verification/u230/evidence/P3/pps-discipline-20261117-093606/RESULTS.md)。全局仍有4个setup违例，WNS−0.112ns，尚未全设计时序签核。原始已验证 bit 已独立备份，本候选未提交。
+diff --git a/docs/U230_TIME_PPS.md b/docs/U230_TIME_PPS.md
+index 11b4fab..fbec39c 100644
+--- a/docs/U230_TIME_PPS.md
++++ b/docs/U230_TIME_PPS.md
+@@ -11,7 +11,7 @@
+ 
+ 两路都有弱下拉，分别进入 l_clk 双级同步器。上电默认不选任何 PPS。软件可显式选择关闭、外部或 GPS；不是两路或运算，不自动切换。选择输入已经为高时，必须先见到低再接受上升沿；不产生伪 PPS。输入脉宽必须足够跨越同步采样，窄毛刺不属于受支持 PPS。
+ 
+-**管脚已纳入设计不等于 PPS 实线验证通过。** GPS PPS 不包含 UTC 秒数/卫星锁定信息；本功能未实现 GPS UART 解析、频率驯服或天线口相位同步。
++**管脚已纳入设计不等于 PPS 实线验证通过。** GPS PPS 不包含 UTC 秒数/卫星锁定信息；时间接口不解析 GPS UART，也不提供天线口相位同步。独立的频率驯服功能与验证范围见 [U230_CLOCK_REFERENCE.md](U230_CLOCK_REFERENCE.md)。
+ 
+ ## 时间语义
+ 
+@@ -65,3 +65,13 @@ M1 外部 PPS 在本次选择及等待窗口内无事件，已验证缺失时持
+ 三种配对 mask 的定时 RX/TX 首样本时间、数据与样本数均通过。两次重配/初始化后的数字回环延迟分别为 13 和 12 tick，不能宣称跨初始化固定延迟或天线口对齐。测试结束恢复 `2052200d` 稳定基线，当前板上不保留本轮时间/PPS 候选。
+ 
+ 详细步骤、原始日志和未验证项见 [本轮验证报告](../verification/u230/evidence/P3/time-reference-validation-20261114-153243/README.md)。本次未修改生产 RTL、未重新生成 bit、未提交代码。
++
++## 2026-11-17 外部/GPS PPS 确认边界
++
++本次候选为外部/GPS 电平添加连续 3 拍高确认、连续 3 拍低重新使能及确认后 16 拍保护。切源/复位后必须先确认低电平；1～2 拍高毛刺不增加计数，也不执行已 armed 的下一 PPS 装载。内部单周期 PPS 保留原路径。
++
++外部/GPS 的时间事件比原检测边界增加 2 个 link clock。`last_pps`、PPS 计数、一次性装载都对应这一个确认边界；装载事件仍记录目标 tick，普通事件记录当时 sample tick。原有双级同步、异步采样不确定性和每 4 拍一个 sample tick 的量化仍存在，不能把该数字边界解释为已校准的连接器或 RF 天线时间。频率驯服路径独立在 40 MHz 域确认，见 [clock reference](U230_CLOCK_REFERENCE.md)。
++
++此修改保留 ABI1 和所有寄存器偏移；应用若曾假定旧边沿延迟，须按镜像版本重新校准。短脉冲拒绝、armed 毛刺不装载、干净 PPS 一次性装载/计数已纳入仿真；实板结果以本次证据报告为准。
++
++2052201e 已完成真实GPS下一PPS一次性加载/取消/计数与API，以及两轮各330次PPS核对。GPS自动驯服下三种mask的定时双工首tick、全量样本和时间戳连续性通过；毛刺注入验证仍为仿真。见 [2026-11-17最终报告](../verification/u230/evidence/P3/pps-discipline-20261117-093606/RESULTS.md)。
+diff --git a/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md b/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md
+index c6893b8..df165ff 100644
+--- a/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md
++++ b/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md
+@@ -1,25 +1,34 @@
+ # U230 SDR 分阶段开发计划与待移植清单
+ 
+-> 执行说明：使用 `superpowers:executing-plans` 按任务推进；只有完成验证并归档证据后才能勾选。本文是开发清单，不表示任何 U230 功能已经实现。默认在当前会话顺序执行，不自动派生子代理。
++> **2026-11-17 当前入口：** [实现状态、证据及下一阶段](../../U230_STATUS.md)。本路线图保留 2026-11-07 的阶段拆解用于追溯；原始清单中的未勾选不表示今天没有实现，旧文件名/方案也不一定是现行实现。当前执行上位机统一后端 → SoapySDR → GNU Radio 集成，不能再从 C01 开始重复开发。
++>
++> 只有对应验收和证据齐全才能标记完成。默认当前会话顺序执行，不自动派生子代理；测试通过不授权提交，commit/tag/merge/push 必须另获用户明确确认。
+ 
+ **Goal:** 从主机控制／响应闭环开始，逐步接入 AD9361 和 AXI_AD9361，最终实现带硬件时间戳、每路 61.44 MSPS 的双 RX／双 TX 持续无丢样传输。
+ 
+-**Architecture:** 保留已验收的自定义 PCIe DMA、内核驱动和用户态 ABI；在独立 U230 工程中新增应用层控制总线、射频控制、时间和 IQ 数据通路。主机新增独立 U230 设备，公共组件经过接口解耦后按需复用。
++**Architecture:** 保留已验收的自定义 PCIe DMA、内核驱动和用户态 ABI；U230 逻辑与 canonical 工程保持隔离，但后续开发复用现有 `iq_link_user_full_cdcfix_20261112/u230_sdr.xpr`，新增源经 Tcl 加入，不重复建工程。主机新增独立 U230 设备，公共组件经过接口解耦后按需复用。
+ 
+ **Tech Stack:** XC7A200T、AD9361 2R2T LVDS、Verilog/SystemVerilog、Vivado Tcl、AXI-Lite、Linux v3pcie、C11 SDK、C++17 IQTaxi、Icarus／XSim、CMake／CTest。
+ 
+ **Spec:** [中文设计规格](../specs/2026-11-07-u230-sdr-design.md)。首阶段详细步骤见 [控制／响应实施计划](2026-11-07-u230-control-response.md)。
+ 
+-下一阶段的源码核对、SPI／AXI 访问契约、板级时钟复位与分批验收见 [外设与 LVDS 集成设计](../specs/2026-11-07-u230-peripheral-integration-design.md)。该设计为待实施方案，不表示 P2／P3 已完成。
++**历史外设阶段：** 源码核对、SPI／AXI 访问契约、板级时钟复位与分批验收见 [外设与 LVDS 集成设计](../specs/2026-11-07-u230-peripheral-integration-design.md)。该文档描述当时的待实施范围；当前外设、IQ、时间/PPS 实现与未完成验收以状态入口逐项区分，不将整个 P2/P3 一次性宣告完成。
+ 
+-**2026-11-09 当前执行范围：** 先完成 AD9361 初始化与 AXI_AD9361 内部 PN/LVDS 双通道数字校验。P3 主机 IQ、派生 radio 时钟和时间戳继续作为后续任务，当前不接入。验收步骤见 [初始化与 LVDS 校验阶段](2026-11-09-u230-ad9361-init-only.md)。
++**历史记录（2026-11-09，当时执行范围，非当前限制）：** 先完成 AD9361 初始化与 AXI_AD9361 内部 PN/LVDS 双通道数字校验。P3 主机 IQ、派生 radio 时钟和时间戳继续作为后续任务，当前不接入。验收步骤见 [初始化与 LVDS 校验阶段](2026-11-09-u230-ad9361-init-only.md)。
++
++## 2026-11-17 当前里程碑
++
++- 控制、AD9361/LVDS 初始化、mask1/2/3 有限会话内连续收发、定时 RX/TX、时间/PPS 与 GPS 驯服已有实现和实板证据，最新候选 `2052201e`。
++- IQTAXI 专用 API 已可用，统一 `Device::makeDevice` 身份/共享控制会话Task1及公共RF/时间/PPS/参考能力Task2已实现并验证（Linux ON15/OFF10项CTest，限定RF控制实板测试，无IQ DMA/发射使能）；通用流、U230插件和开放式连续流尚未完成；下一阶段设计见[上位机集成规格](/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/docs/superpowers/specs/2026-11-17-u230-iqtaxi-integration-design.md)。
++- 保留 P4 的长稳/负载/零丢样目标，不以本轮每 mask 1GiB 数字回环替代最终性能验收；全局仍有 4 个 setup 违例，不能宣称完整时序/CDC 或 RF 签核。
++- 当前实际 sample tick 在 link 域每四周期推进，不再使用旧 IQ 稿的独立派生 `radio_clk`；当前包头也没有下文早期设想的 mask/epoch/SOB/EOB 字段。
+ 
+ ## 一、全局约束与阶段定义
+ 
+ - 芯片固定为 `xc7a200tfbg484-2 + AD9361`；硬件和 PIN 依据与 M300 完全一致这一已确认条件迁移。
+-- AD9361 从初始化开始就实际工作在 **2R2T LVDS**；主机先只传一路 RX 和一路 TX，之后扩展为双 RX／双 TX，不将阶段划分实现成 AD9361 的模式切换。
++- AD9361 从初始化开始就实际工作在 **2R2T LVDS**；主机可选配对 mask1（RX1/TX1）、mask2（RX2/TX2）或 mask3（双 RX/TX），运行中禁止切换，不将阶段划分实现成 AD9361 的模式切换。
+ - `ctrl = H2C channel 0`，`resp = C2H channel 0`，`rx_iq = C2H channel 1`，`tx_iq = H2C channel 1`；DMA channel 2、3 预留。
+-- 首选控制／响应走 Block、IQ 走 SG；这是既有 DMA engine 的使用策略，不修改 channel 映射或 ABI，也不代表物理链路资源完全独立。
++- 初期策略是控制/响应走 Block、IQ 走 SG；当前已有排队 DMA 的用户态实现，按现行 `U230_QUEUED_RX.md` / `U230_QUEUED_TX.md` 和驱动能力核对。既有 channel 映射保持，不把 engine 使用策略解释成物理资源完全独立。
+ - 保持 DMA BAR、ioctl、描述符、MSI 和事件 ABI；必要的调度改造以独立实测和回归为前提。业务寄存器地址不能直接当成 PCIe BAR 偏移。
+ - 硬件时间戳、整数 tick、RX 首样本时间、TX 基本定时发送、异常可见性都是核心要求。控制阶段不使用 PCIe 时钟计数冒充射频采样时间。
+ - 首个性能验收格式为 I16+Q16；两路在一个共同采样时刻按 CH0、CH1 交织，主机流通道选择不改变硬件 tick 含义。
+@@ -35,7 +44,7 @@
+ 
+ ## 二、已核对的参考来源及迁移边界
+ 
+-以下路径别名用于定位源码，目标路径均为计划新增，尚未实现。
++以下为初稿参考来源和路径别名。表中目标是历史规划，部分已实现、改名或由后继设计替代；当前路径/能力见状态入口，不据此判定缺失。
+ 
+ - `PCIE`：`/home/wcc/wcc_demo/pcie_worktrees/u230-sdr`，当前开发分支 `codex/u230-sdr`。
+ - `M300`：`/home/wcc/vm_box/xilinx_image_builder/hdl/m300`。参考工程：`vivado/project/m300_golden/m300_golden.xpr`。
+@@ -54,7 +63,7 @@
+ 8. 当前 `driver/v3pcie_driver.c` 的 `IOCTL_RESET` 分支直接返回 0；`fpga_reset()` 不执行真实复位。控制超时后必须失败关闭，不能用此接口或 close/open 作为恢复成功证据。
+ 9. IQTaxi 的 M300 no-OS 平台定义全局 `no_os_spi_*`、`no_os_axi_io_*` 符号。复制第二套平台文件会导致重复符号或设备上下文错路由，必须先抽象公共回调。
+ 
+-## 三、计划目录与文件职责
++## 三、历史规划目录与文件职责（非当前文件清单）
+ 
+ canonical 工程脚本递归收集 `fpga/src`、`fpga/ip` 和 `fpga/xdc`；U230 文件放在独立目录，避免未约束的 RF 端口、同名 vendor 模块或 U230 XDC 混入原工程。
+ 
+@@ -77,11 +86,11 @@ IQTAXI/
+   tests/u230/          独立设备、mock 传输、时间与 IQ 测试
+ ```
+ 
+-`fpga/u230/rtl/u230_sdr_top.v` 只从 `ant_pcie.v` 提取已验证的 PCIe 壳连接，保留顶层下 `pcie_7x_x8_inst`、`u_pcie_dma_wrapper` 的命名约束；原 `ant_pcie.v` 不改成射频顶层。新工程必须显式记录所有基线和 U230 源码的哈希，不使用原构建脚本的成功标记冒充 U230 构建证据。
++`fpga/u230/rtl/u230_sdr_top.v` 只从 `ant_pcie.v` 提取已验证的 PCIe 壳连接，保留顶层下 `pcie_7x_x8_inst`、`u_pcie_dma_wrapper` 的命名约束；原 `ant_pcie.v` 不改成射频顶层。当前工程构建必须显式记录所有基线和 U230 源码的哈希，不使用原构建脚本的成功标记冒充 U230 构建证据。
+ 
+-## 四、待移植清单
++## 四、历史待移植清单（原始验收目标保留）
+ 
+-“改造”表示参考后适配；“复用”也要求依赖与测试核对。表中每项均未完成，按依赖编号实施。
++“改造”表示参考后适配；“复用”也要求依赖与测试核对。原始复选框保留初稿状态，不作为当前进度；本表把实现、异常恢复、RF 和性能等多种验收混在同一条目中，不能仅按当前功能回归整行勾选。后续用状态入口和专项实施计划跟踪实际完成情况。
+ 
+ | 完成 | ID／阶段 | 来源 | 处理与计划目标 | 验收与依赖 |
+ |---|---|---|---|---|
+@@ -144,7 +153,7 @@ P2 必须补齐的测试文件：`fpga/u230/tb/u230_axil_master_tb.sv`、`u230_s
+ 顺序：`D01 → D02/D04 → D03/D05 → H02 → T01`。
+ 
+ - 在写 IQ RTL 前，将 IQ 线上格式和标准向量归档到 `docs/U230_IQ_PROTOCOL.md`、`verification/u230/vectors/iq_v1.json`；控制协议和 IQ 协议分别有版本。
+-- IQ 头至少明确类型、版本、通道 mask、序号、首样本 uint64 tick、每通道有效样本数、有效 payload 长度、epoch、立即／定时及 burst 标记；固定 I16+Q16 和字节序。每个字段给出确定偏移及上下限，并由主机／RTL 共用向量校验。
++- **初稿字段设想已由现行协议取代：** 实际 16-byte IQ 头及标准向量见 `docs/U230_IQ_PROTOCOL.md`；mask/rate 来自会话配置，头中不携带 epoch、SOB/EOB 或尾有效样本数。后续任意长度 burst 需独立能力协商，不能按本稿字段愿望解析既有包。
+ - 第一种工作配置为 RX/TX 主机 mask 均 `0x01`。RX1 接收但不打入主机包，TX1 按完整 PHY 帧槽填零；已选 TX0 欠载仍是错误。
+ - 先用 FPGA 递增／PRBS 数据源和 TX 检查器证明主机往返顺序、包头、DMA 边界、时间和填充，再接真实 ADC／DAC。
+ - 首个 IQ 版本采用完整业务包聚合到 DMA 请求，有限请求精确计长；不得用业务包 TLAST 直接替代多包 DMA 请求 TLAST。短 burst 的填充必须有明确有效样本数。
+@@ -184,7 +193,7 @@ P3 测试文件：`u230_iq_cdc_tb.sv`、`u230_rx_packetizer_tb.sv`、`u230_tx_pa
+ 
+ ## 七、执行与完成记录
+ 
+-- 每项执行顺序为：写可复现测试／标准向量 → 确认新增行为尚未通过 → 最小实现 → 单项及依赖回归 → 提交 → 填证据路径。
++- 每项执行顺序为：写可复现测试/标准向量 → 确认新增行为尚未通过 → 最小实现 → 单项及依赖回归 → 归档证据并同步文档 → 等待用户明确确认后才可提交。不得自动 commit/tag/merge/push。
+ - 每个阶段分别归档到 `verification/u230/evidence/P1/`、`P2/`、`P3/`、`P4/`；记录源码提交、导入 manifest、命令、退出码、日志和板测条件。
+ - P1 的工程生成和 SDK 构建只创建独立输出目录，不覆盖已运行的 bit／驱动，不自动加载内核模块或下载 FPGA。实板测试使用记录了身份的目标产物。
+-- 建议下一项从 **C01—C05 的最小仿真闭环**开始：向 FPGA 系统寄存器写 scratch，再读回，并对非法 target 得到匹配 seq 的错误响应；之后再运行主机真 DMA 闭环。
++- **当前下一项：** 上位机Task1/2已完成；Task3已审计并增加只读能力/有限路径回归和RF v2 idle互锁，但RX STOP无DMA取消、TX无正常STOP，完整生命周期安全门未通过，Task4/5/6暂停。先独立确认STOP/cancel/尾包底层契约，再恢复公共流及SoapySDR/GNU Radio；详见[Task3能力审计](/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/verification/u230/iqtaxi-integration-20261117/task3/capability-audit.md)。保留现有底层回归。C01—C05 是已越过的历史起点，不再作为下一任务。
+diff --git a/docs/superpowers/plans/2026-11-10-u230-iq-stream.md b/docs/superpowers/plans/2026-11-10-u230-iq-stream.md
+index 2a08887..197da02 100644
+--- a/docs/superpowers/plans/2026-11-10-u230-iq-stream.md
++++ b/docs/superpowers/plans/2026-11-10-u230-iq-stream.md
+@@ -1,5 +1,7 @@
+ # U230 主机与 SDR IQ 通路实施计划
+ 
++> **2026-11-17 状态说明：** 本计划保留分批实施历史，不是当前未完成任务列表。派生 radio_clk、首版 mask 和旧 XPR 已由后继设计替代；当前进入统一上位机后端与插件集成。下文任何“提交”步骤均须另获用户明确授权，默认不自动执行。 最新实现、证据与开放项见[当前状态索引](../../U230_STATUS.md)。
++
+ > **供后续执行：** 使用 `superpowers:executing-plans` 按任务逐项实施，每项保留测试与普通提交检查点。当前没有授权启动子代理；只有用户明确要求并行代理时才使用 `superpowers:subagent-driven-development`。复选框只在对应证据齐全后勾选。
+ 
+ **目标：** 基于已通过初始化和内部PN校验的U230，实现兼容IQTAXI M300 PCIe IQ包格式的主机收发，先验证RX0/TX0及硬件时间，再扩展主机双路61.44 MSPS同时收发。
+diff --git a/docs/superpowers/specs/2026-11-07-u230-peripheral-integration-design.md b/docs/superpowers/specs/2026-11-07-u230-peripheral-integration-design.md
+index a9a941b..e58424e 100644
+--- a/docs/superpowers/specs/2026-11-07-u230-peripheral-integration-design.md
++++ b/docs/superpowers/specs/2026-11-07-u230-peripheral-integration-design.md
+@@ -1,5 +1,7 @@
+ # U230 外设控制与 AD9361 LVDS 集成设计
+ 
++> **2026-11-17 状态说明：** 下方“供下一阶段”“未实现”描述 2026-11-07 的状态。SPI/AXI、初始化、IQ、时间/PPS 已有后继实现和证据，外部 10MHz 仍未接线；不得据此重做外设接入。 最新实现、证据与开放项见[当前状态索引](../../U230_STATUS.md)。
++
+ 日期：2026-11-07。状态：参考源码已核对，供下一阶段实施评审。本文件不表示 SPI、AXI_AD9361、射频初始化、IQ 或时间戳已实现／上板。
+ 
+ ## 1. 目标与边界
+diff --git a/docs/superpowers/specs/2026-11-07-u230-sdr-design.md b/docs/superpowers/specs/2026-11-07-u230-sdr-design.md
+index d9bfcbb..417bfb3 100644
+--- a/docs/superpowers/specs/2026-11-07-u230-sdr-design.md
++++ b/docs/superpowers/specs/2026-11-07-u230-sdr-design.md
+@@ -1,5 +1,7 @@
+ # U230 SDR 自定义 PCIe 通信设计规格
+ 
++> **2026-11-17 状态说明：** 本文件保留初始目标；下方 2026-11-11 基线是历史结果，不是当前下载入口。当前功能候选为 2052201e；既有功能验收不等于 P4 长稳、全局时序/CDC 或 RF 完成。 最新实现、证据与开放项见[当前状态索引](../../U230_STATUS.md)。
++
+ > 2026-11-11 状态更新：控制/初始化、连续 RX、采样时间戳定时 TX 与双向 SG 排队 DMA 已实现。`3a1505fa` 完成 2R2T、61.44 MSPS 单次 30 分钟逐样本数字回环。后续以[当前开发基线](../../../verification/baselines/2026-11-11-u230-duplex/README.md)为准；完整时序/CDC、生命周期及空口验证仍待完成。以下规格与验收门槛继续有效。
+ 
+ 
+diff --git a/docs/superpowers/specs/2026-11-10-u230-iq-stream-design.md b/docs/superpowers/specs/2026-11-10-u230-iq-stream-design.md
+index 7044bda..1b80bea 100644
+--- a/docs/superpowers/specs/2026-11-10-u230-iq-stream-design.md
++++ b/docs/superpowers/specs/2026-11-10-u230-iq-stream-design.md
+@@ -1,5 +1,7 @@
+ # U230 主机 IQ 通路设计（规划稿）
+ 
++> **2026-11-17 状态说明：** 本稿的初期 mask1/3、派生 radio_clk 和旧 XPR 不是当前实现。现行 mask1/2/3 配对模式，link 域每四周期推进 sample tick，复用 iq_link_user_full_cdcfix_20261112 工程；固定包格式以 U230_IQ_PROTOCOL.md 为准。有限会话内连续传输不能等同开放式插件流。 最新实现、证据与开放项见[当前状态索引](../../U230_STATUS.md)。
++
+ 日期：2026-11-10。状态：设计与验收约定；已进入分批实施。首个有限 RX0 实现见 `docs/U230_IQ_FINITE_RX.md`，实板结果以对应证据目录为准。
+ 
+ 本设计细化原 U230 SDR 规格与路线图中的 P09、D01—D06、H02—H03、T01—T02。原路线图未执行项继续保留；IQ 包格式、批次顺序与本设计冲突时，执行前以本设计中的具体约定核对更新。
+diff --git a/fpga/u230/rtl/u230_clock_discipline.v b/fpga/u230/rtl/u230_clock_discipline.v
+index 8de3040..063b3af 100644
+--- a/fpga/u230/rtl/u230_clock_discipline.v
++++ b/fpga/u230/rtl/u230_clock_discipline.v
+@@ -1,7 +1,12 @@
+ // All counters and the loop run on the local oscillator's 40 MHz clock.
+ // References are data, never clocks. Legacy E200 gains are normalized from
+ // 200 MHz to 40 MHz: coarse=8*5, integral=5, proportional=2*5 in raw16 units.
+-// The loop uses bounded positional PI (delta form), saturating the actuator.
++// Coarse gain remains 40 raw16/cycle. Fine defaults Ki=1, Kp=32 are based
++// on measured U230 actuator slope (~0.0085 cycle/second per raw16 step).
++// The fine incremental PI filters phase with a Q8 EWMA (1/4), preserving
++// fractional DAC commands. Raw CSR errors are never filtered/backdated.
++// Lock entry and retention differ; only sustained large error reacquires.
++// PPS qualification adds two 40 MHz cycles; internal PPS remains independent.
+ // Configuration is a held CDC bundle, accompanied by a one-cycle apply strobe.
+ `timescale 1ns/1ps
+ `default_nettype none
+@@ -39,7 +44,12 @@ module u230_clock_discipline #(
+     reg r_present, r_fine, r_locked;
+     reg r_holdover, r_saturated, r_known;
+     reg [7:0] r_small, r_lock_count;
+-    reg signed [31:0] ro_frequency_error, ro_phase_error, r_last_phase;
++    reg [1:0] r_unlock_count, r_reacquire_count;
++    reg signed [39:0] r_phase_filter, r_previous_filter, r_frequency_filter;
++    reg [7:0] r_raw_fraction;
++    reg signed [63:0] r_update_delta;
++    reg r_update_valid;
++    reg signed [31:0] ro_frequency_error, ro_phase_error;
+     reg [15:0] ro_raw16;
+     reg [31:0] ro_updates, ro_losses;
+     reg r_pending, r_cfg_wait;
+@@ -50,7 +60,14 @@ module u230_clock_discipline #(
+                    r_source == 2 ? r_cdc_ref_sync[1] :
+                    r_source == 3 && P_EXTERNAL_10M ? r_cdc_ref_sync[2] : 1'b0;
+     wire w_enabled = r_source != 0 && r_mode != 0;
+-    wire w_rising = (&r_warmup) && r_qualified && w_level && !r_previous;
++    wire w_pps_rising;
++    u230_pps_qualifier u_ref_qualifier (
++        .i_clk(i_clk), .i_rst(i_rst), .i_clear(i_apply),
++        .i_enable((&r_warmup) && w_enabled && r_source != 3),
++        .i_level(w_level), .o_pulse(w_pps_rising));
++    // The future 10 MHz path counts cycles; it must never pass a PPS-width filter.
++    wire w_rising = r_source == 3 ?
++        ((&r_warmup) && r_qualified && w_level && !r_previous) : w_pps_rising;
+     wire w_interval_valid = r_seen && r_age >= P_CLOCK_HZ-P_PERIOD_TOLERANCE &&
+                            r_age <= P_CLOCK_HZ+P_PERIOD_TOLERANCE;
+     wire w_timeout = r_age == P_TIMEOUT;
+@@ -59,25 +76,46 @@ module u230_clock_discipline #(
+     wire signed [31:0] w_phase = r_phase_count <= P_CLOCK_HZ/2 ?
+         -$signed(r_phase_count) : P_CLOCK_HZ-$signed(r_phase_count);
+     wire w_freq_small = w_freq >= -1 && w_freq <= 1;
+-    wire w_phase_small = w_phase >= -1 && w_phase <= 1;
++    // Q8 provides resolution below one measured cycle without truncating
++    // integral action to whole cycles or whole 12-bit DAC codes.
++    wire signed [39:0] w_phase_q8 = {{8{w_phase[31]}},w_phase} <<< 8;
++    wire signed [39:0] w_frequency_q8 = {{8{w_freq[31]}},w_freq} <<< 8;
++    wire signed [39:0] w_phase_filtered = r_phase_filter + ((w_phase_q8-r_phase_filter) >>> 2);
++    wire signed [39:0] w_frequency_filtered = r_frequency_filter + ((w_frequency_q8-r_frequency_filter) >>> 2);
++    wire w_lock_good = w_frequency_filtered >= -40'sd256 && w_frequency_filtered <= 40'sd256 &&
++        w_phase_filtered >= -40'sd512 && w_phase_filtered <= 40'sd512 &&
++        w_freq >= -2 && w_freq <= 2;
++    // Exit after three consecutive gross observations, not one quantized count.
++    // Lock retention is tighter than fine-mode retention; saturation is a fault.
++    wire w_lock_bad = w_freq < -4 || w_freq > 4 ||
++        w_phase_filtered < -40'sd2048 || w_phase_filtered > 40'sd2048;
++    wire w_reacquire_bad = w_freq < -8 || w_freq > 8 ||
++        w_phase_filtered < -40'sd4096 || w_phase_filtered > 40'sd4096;
+     wire w_measure = r_ref_event && w_interval_valid && w_enabled;
+     wire w_update = w_measure && r_mode == 2 && (!i_streaming || r_fine);
+     wire w_align = w_measure && !r_fine && w_freq_small && r_small >= 2 && !i_streaming;
+     // Wide signed intermediates avoid shifted narrow expressions and wraparound.
+     wire signed [63:0] w_freq64 = {{32{w_freq[31]}},w_freq};
+-    wire signed [63:0] w_phase64 = {{32{w_phase[31]}},w_phase};
+-    wire signed [63:0] w_previous64 = {{32{r_last_phase[31]}},r_last_phase};
+-    wire signed [63:0] w_coarse_delta = -w_freq64 * $signed({1'b0,r_coarse});
++    wire signed [63:0] w_phase64 = {{24{w_phase_filtered[39]}},w_phase_filtered};
++    wire signed [63:0] w_previous64 = {{24{r_previous_filter[39]}},r_previous_filter};
++    wire signed [63:0] w_coarse_delta = (-w_freq64 * $signed({1'b0,r_coarse})) <<< 8;
+     wire signed [63:0] w_fine_delta = w_phase64 * $signed({1'b0,r_ki}) +
+         (w_phase64-w_previous64) * $signed({1'b0,r_kp});
+     wire signed [63:0] w_delta = r_fine ? w_fine_delta : w_coarse_delta;
+-    wire signed [63:0] w_step64 = $signed({1'b0,r_step});
+-    wire signed [63:0] w_limited_delta = w_delta > w_step64 ? w_step64 :
+-        w_delta < -w_step64 ? -w_step64 : w_delta;
+-    wire signed [63:0] w_candidate = $signed({1'b0,ro_raw16}) + w_limited_delta;
+-    wire [15:0] w_next_raw = w_candidate < $signed({1'b0,r_min}) ? r_min :
+-        w_candidate > $signed({1'b0,r_max}) ? r_max : w_candidate[15:0];
+-    wire w_rail = w_candidate <= $signed({1'b0,r_min}) || w_candidate >= $signed({1'b0,r_max});
++    // Capture the measured PI result before clamp/add/DAC-code comparison.
++    // Commit one 40 MHz clock later; configuration/reset/fault cancels it.
++    wire w_commit = r_update_valid && !i_apply && !w_timeout && (!i_streaming || r_fine) &&
++        !(r_ref_event && !w_interval_valid);
++    wire signed [63:0] w_step64 = $signed({40'd0,r_step,8'd0});
++    wire signed [63:0] w_limited_delta = r_update_delta > w_step64 ? w_step64 :
++        r_update_delta < -w_step64 ? -w_step64 : r_update_delta;
++    wire signed [63:0] w_candidate = $signed({40'd0,ro_raw16,r_raw_fraction}) + w_limited_delta;
++    wire signed [63:0] w_minimum = $signed({40'd0,r_min,8'd0});
++    wire signed [63:0] w_maximum = $signed({40'd0,r_max,8'd0});
++    wire [23:0] w_next_command = w_candidate < w_minimum ? {r_min,8'd0} :
++        w_candidate > w_maximum ? {r_max,8'd0} : w_candidate[23:0];
++    wire [15:0] w_next_raw = w_next_command[23:8];
++    wire w_rail = w_candidate <= w_minimum || w_candidate >= w_maximum;
+     wire w_write = r_pending && w_spi_ready;
+     assign o_apply_done = ro_apply_done;
+     // Fixed local PPS: independent of control-loop phase re-alignment.
+@@ -103,7 +141,7 @@ module u230_clock_discipline #(
+         else if (i_apply) begin r_source <= i_source; r_mode <= i_mode; r_lock_periods <= i_lock_periods; end
+     end
+     always @(posedge i_clk) begin
+-        if (i_rst) begin r_coarse <= 40; r_ki <= 5; r_kp <= 10; end
++        if (i_rst) begin r_coarse <= 40; r_ki <= 1; r_kp <= 32; end
+         else if (i_apply) begin r_coarse <= i_coarse_gain; r_ki <= i_integral_gain; r_kp <= i_proportional_gain; end
+     end
+     always @(posedge i_clk) begin
+@@ -168,26 +206,70 @@ module u230_clock_discipline #(
+         end else if (w_measure) begin
+             if (w_align) r_fine <= 1;
+             if (w_freq_small) begin if (r_small != 255) r_small <= r_small+1'b1; end
+-            else begin r_small <= 0; if (!i_streaming) r_fine <= 0; end
++            else r_small <= 0;
++            if (r_fine && w_reacquire_bad && r_reacquire_count >= 2 && !i_streaming) r_fine <= 0;
++        end
++    end
++    always @(posedge i_clk) begin
++        if (i_rst || i_apply || w_timeout || (r_ref_event && !w_interval_valid)) r_reacquire_count <= 0;
++        else if (w_measure) begin
++            if (!r_fine || !w_reacquire_bad) r_reacquire_count <= 0;
++            else if (r_reacquire_count < 3) r_reacquire_count <= r_reacquire_count+1'b1;
+         end
+     end
+     always @(posedge i_clk) begin
+         if (i_rst || i_apply || w_timeout || (r_ref_event && !w_interval_valid)) begin
+-            r_locked <= 0; r_lock_count <= 0;
++            r_locked <= 0; r_lock_count <= 0; r_unlock_count <= 0;
+         end else if (w_measure) begin
+-            if (r_mode == 2 && r_fine && w_freq_small && w_phase_small && !r_saturated && r_known) begin
+-                if (r_lock_count < r_lock_periods) r_lock_count <= r_lock_count+1'b1;
+-                if (r_lock_count >= r_lock_periods-1'b1) r_locked <= 1;
+-            end else begin r_lock_count <= 0; r_locked <= 0; end
++            if (r_mode != 2 || !r_fine || r_saturated || !r_known) begin
++                r_locked <= 0; r_lock_count <= 0; r_unlock_count <= 0;
++            end else if (!r_locked) begin
++                r_unlock_count <= 0;
++                if (w_lock_good) begin
++                    if (r_lock_count < r_lock_periods) r_lock_count <= r_lock_count+1'b1;
++                    if (r_lock_count >= r_lock_periods-1'b1) r_locked <= 1;
++                end else r_lock_count <= 0;
++            end else begin
++                r_lock_count <= 0;
++                if (!w_lock_bad) r_unlock_count <= 0;
++                else begin
++                    if (r_unlock_count < 3) r_unlock_count <= r_unlock_count+1'b1;
++                    if (r_unlock_count == 2) r_locked <= 0;
++                end
++            end
+         end
+     end
+     always @(posedge i_clk) begin
+-        if (i_rst || i_apply) begin ro_frequency_error <= 0; ro_phase_error <= 0; r_last_phase <= 0; end
++        if (i_rst || i_apply || w_timeout || w_align) begin
++            r_phase_filter <= 0; r_previous_filter <= 0;
++        end else if (w_measure) begin
++            if (r_fine) begin
++                r_phase_filter <= w_phase_filtered;
++                r_previous_filter <= w_phase_filtered;
++            end else begin r_phase_filter <= 0; r_previous_filter <= 0; end
++        end
++    end
++    always @(posedge i_clk) begin
++        if (i_rst || i_apply || w_timeout || (r_ref_event && !w_interval_valid)) r_frequency_filter <= 0;
++        else if (w_measure) r_frequency_filter <= w_frequency_filtered;
++    end
++    always @(posedge i_clk) begin
++        if (i_rst || i_apply || w_timeout || (r_ref_event && !w_interval_valid)) r_update_valid <= 0;
++        else r_update_valid <= w_update && !w_align;
++    end
++    always @(posedge i_clk) begin
++        if (i_rst) r_update_delta <= 0;
++        else if (w_update && !w_align && !i_apply) r_update_delta <= w_delta;
++    end
++    always @(posedge i_clk) begin
++        if (i_rst || i_apply || w_align) r_raw_fraction <= 0;
++        else if (w_commit) r_raw_fraction <= w_next_command[7:0];
++    end
++    always @(posedge i_clk) begin
++        if (i_rst || i_apply) begin ro_frequency_error <= 0; ro_phase_error <= 0; end
+         else if (w_measure) begin
+             ro_frequency_error <= w_freq;
+             ro_phase_error <= w_phase;
+-            if (r_fine) r_last_phase <= w_phase;
+-            else r_last_phase <= 0;
+         end
+     end
+     always @(posedge i_clk) begin
+@@ -195,7 +277,7 @@ module u230_clock_discipline #(
+         else if (i_apply) begin
+             r_saturated <= 0;
+             if (i_mode == 2 || i_mode == 3) ro_raw16 <= i_raw16;
+-        end else if (w_update && !w_align) begin ro_raw16 <= w_next_raw; r_saturated <= w_rail; end
++        end else if (w_commit) begin ro_raw16 <= w_next_raw; r_saturated <= w_rail; end
+     end
+     always @(posedge i_clk) begin
+         if (i_rst) begin r_pending <= 0; r_cfg_wait <= 0; ro_apply_done <= 0; end
+@@ -207,7 +289,7 @@ module u230_clock_discipline #(
+                 if (i_mode == 0 || i_mode == 1) ro_apply_done <= 1;
+             end else begin
+                 if (w_write) r_pending <= 0;
+-                if (w_update && !w_align && w_next_raw[15:4] != ro_raw16[15:4]) r_pending <= 1;
++                if (w_commit && w_next_raw[15:4] != ro_raw16[15:4]) r_pending <= 1;
+                 if (w_spi_done && r_cfg_wait) begin r_cfg_wait <= 0; ro_apply_done <= 1; end
+             end
+         end
+diff --git a/fpga/u230/rtl/u230_pps_input.v b/fpga/u230/rtl/u230_pps_input.v
+index 87f50c8..fa05556 100644
+--- a/fpga/u230/rtl/u230_pps_input.v
++++ b/fpga/u230/rtl/u230_pps_input.v
+@@ -1,7 +1,10 @@
+ // Two asynchronous board inputs, synchronized independently into i_clk.
+ // Source: 0 disabled, 1 external, 2 GPS; invalid encodings disable events.
+ // After reset/source change, a synchronized LOW must precede the first HIGH.
+-// No PPS-derived clock; latency is two synchronizer stages plus edge detect.
++// External/GPS event: two synchronizer stages plus three-HIGH confirmation.
++// This adds two destination cycles versus the legacy edge detector. The time
++// service captures/loads at this confirmed boundary. Internal PPS bypasses
++// width qualification because its pulse is exactly one destination cycle.
+ `timescale 1ns/1ps
+ `default_nettype none
+ module u230_pps_input #(parameter integer P_INTERNAL_PPS = 0) (
+@@ -22,8 +25,14 @@ module u230_pps_input #(parameter integer P_INTERNAL_PPS = 0) (
+                    i_source == 3 && P_INTERNAL_PPS ? r_cdc_pps_sync[2] : 1'b0;
+     wire w_enabled = i_source == 1 || i_source == 2 || (i_source == 3 && P_INTERNAL_PPS);
+     assign o_levels = r_cdc_pps_sync[1:0];
+-    assign o_pulse = w_enabled && (&r_warmup) && i_source == r_source &&
+-                     r_qualified && w_level && !r_previous;
++    wire w_external_pulse;
++    u230_pps_qualifier u_qualifier (
++        .i_clk(i_clk), .i_rst(i_rst), .i_clear(i_source != r_source),
++        .i_enable(w_enabled && (&r_warmup) && i_source != 3),
++        .i_level(w_level), .o_pulse(w_external_pulse));
++    assign o_pulse = i_source == 3 ?
++        (w_enabled && (&r_warmup) && i_source == r_source && r_qualified && w_level && !r_previous) :
++        w_external_pulse;
+     always @(posedge i_clk) begin
+         if (i_rst) begin r_cdc_pps_meta <= 0; r_cdc_pps_sync <= 0; r_warmup <= 0; end
+         else begin
+diff --git a/fpga/u230/rtl/u230_reference_control.v b/fpga/u230/rtl/u230_reference_control.v
+index 7438710..ffcb570 100644
+--- a/fpga/u230/rtl/u230_reference_control.v
++++ b/fpga/u230/rtl/u230_reference_control.v
+@@ -122,13 +122,13 @@ module u230_reference_control #(
+         end
+     end
+     always @(posedge i_clk) begin
+-        if(i_rst)begin r_raw16<=42580;r_coarse<=40;r_ki<=5;end
++        if(i_rst)begin r_raw16<=42580;r_coarse<=40;r_ki<=1;end
+         else if(i_access && i_write && o_status==`U230_STATUS_OK)begin
+             case(i_addr) 'h18:r_raw16<=i_wdata[15:0];'h50:r_coarse<=i_wdata[15:0];'h54:r_ki<=i_wdata[15:0];endcase
+         end
+     end
+     always @(posedge i_clk) begin
+-        if(i_rst)begin r_kp<=10;r_step<=512;r_min<=0;end
++        if(i_rst)begin r_kp<=32;r_step<=512;r_min<=0;end
+         else if(i_access && i_write && o_status==`U230_STATUS_OK)begin
+             case(i_addr) 'h58:r_kp<=i_wdata[15:0];'h5c:r_step<=i_wdata[15:0];'h60:r_min<=i_wdata[15:0];endcase
+         end
+@@ -182,7 +182,7 @@ module u230_reference_control #(
+         else if(w_configure)begin r_mail_source<=r_source;r_mail_mode<=r_mode;r_mail_raw16<=r_raw16;end
+     end
+     always @(posedge i_clk) begin
+-        if(i_rst)begin r_mail_coarse<=40;r_mail_ki<=5;r_mail_kp<=10;end
++        if(i_rst)begin r_mail_coarse<=40;r_mail_ki<=1;r_mail_kp<=32;end
+         else if(w_configure)begin r_mail_coarse<=r_coarse;r_mail_ki<=r_ki;r_mail_kp<=r_kp;end
+     end
+     always @(posedge i_clk) begin
+diff --git a/fpga/u230/scripts/run_sim.sh b/fpga/u230/scripts/run_sim.sh
+index 320c7b0..14f2f87 100755
+--- a/fpga/u230/scripts/run_sim.sh
++++ b/fpga/u230/scripts/run_sim.sh
+@@ -5,7 +5,7 @@ u230="$root/fpga/u230"
+ top="${1:-all}"
+ if [[ $# -gt 0 ]]; then shift; fi
+ if [[ $top == all ]]; then
+- for test in u230_timed_rx_mailbox_tb u230_timed_rx_tb u230_pps_input_tb u230_time_control_tb u230_time_control_rx_only_tb u230_iq_channel_mode_tb u230_iq_link_small_packets_tb u230_iq_link_faults_tb u230_iq_link_duplex_tb u230_iq_link_adi_tb u230_iq_link_tb u230_iq_subsystem_modes_tb u230_iq_subsystem_tb u230_pcie_app_reset_tb u230_tx_csr_tb u230_tx_adi_timed_tb u230_tx_path_tb u230_iq_rx_stream_tb u230_rx_packet_queue_tb u230_iq_capture_link_tb u230_iq_capture_tb u230_iq_dma_lifecycle_tb u230_iq_dma_drain_tb u230_iq_adi_tx_tb u230_iq_timing_tb u230_iq_clock_convert_tb u230_timekeeper_tb u230_time_cdc_tb u230_iq_sample_adapter_tb u230_app_axis_tb u230_ctrl_core_tb u230_ctrl_dma_tb dma_axis_stream_tb u230_iq_stream_bridge_tb u230_app_wrapper_tb u230_periph_core_tb u230_axil_response_stall_tb u230_ctrl_parser_recovery_tb u230_axil_master_tb u230_peripherals_tb u230_spi_tb u230_board_ctrl_tb; do
++ for test in u230_clock_pipeline_tb u230_pps_qualifier_tb u230_clock_retention_tb u230_clock_noise_tb u230_clock_model_tb u230_clock_discipline_tb u230_tenmhz_reference_tb u230_reference_control_tb u230_reference_subsystem_tb u230_ltc2630_spi_tb u230_timed_rx_mailbox_tb u230_timed_rx_tb u230_pps_input_tb u230_time_control_tb u230_time_control_rx_only_tb u230_iq_channel_mode_tb u230_iq_link_small_packets_tb u230_iq_link_faults_tb u230_iq_link_duplex_tb u230_iq_link_adi_tb u230_iq_link_tb u230_iq_subsystem_modes_tb u230_iq_subsystem_tb u230_pcie_app_reset_tb u230_tx_csr_tb u230_tx_adi_timed_tb u230_tx_path_tb u230_iq_rx_stream_tb u230_rx_packet_queue_tb u230_iq_capture_link_tb u230_iq_capture_tb u230_iq_dma_lifecycle_tb u230_iq_dma_drain_tb u230_iq_adi_tx_tb u230_iq_timing_tb u230_iq_clock_convert_tb u230_timekeeper_tb u230_time_cdc_tb u230_iq_sample_adapter_tb u230_app_axis_tb u230_ctrl_core_tb u230_ctrl_dma_tb dma_axis_stream_tb u230_iq_stream_bridge_tb u230_app_wrapper_tb u230_periph_core_tb u230_axil_response_stall_tb u230_ctrl_parser_recovery_tb u230_axil_master_tb u230_peripherals_tb u230_spi_tb u230_board_ctrl_tb; do
+   if [[ $test == u230_timed_rx_tb || $test == u230_iq_channel_mode_tb || $test == u230_iq_link_small_packets_tb || $test == u230_iq_link_duplex_tb || $test == u230_tx_adi_timed_tb || $test == u230_iq_link_adi_tb || $test == u230_iq_subsystem_tb ]]; then
+    for phase in 0 1 2 3; do
+     bash "$u230/scripts/run_sim.sh" "$test" "$@" +RESET_PHASE="$phase"
+@@ -16,11 +16,11 @@ if [[ $top == all ]]; then
+  done
+  exit 0
+ fi
+-case $top in u230_tenmhz_reference_tb|u230_clock_model_tb|u230_reference_subsystem_tb|u230_ltc2630_spi_tb|u230_clock_discipline_tb|u230_reference_control_tb|u230_timed_rx_mailbox_tb|u230_timed_rx_tb|u230_pps_input_tb|u230_time_control_tb|u230_time_control_rx_only_tb|u230_iq_channel_mode_tb|u230_iq_link_small_packets_tb|u230_iq_link_faults_tb|u230_iq_link_duplex_tb|u230_iq_link_adi_tb|u230_iq_link_tb|u230_iq_subsystem_modes_tb|u230_iq_subsystem_tb|u230_pcie_app_reset_tb|u230_tx_csr_tb|u230_tx_adi_timed_tb|u230_tx_path_tb|u230_iq_rx_stream_tb|u230_rx_packet_queue_tb|u230_iq_capture_link_tb|u230_iq_capture_tb|u230_iq_dma_lifecycle_tb|u230_iq_dma_drain_tb|u230_iq_adi_tx_tb|u230_iq_timing_tb|u230_iq_clock_convert_tb|u230_timekeeper_tb|u230_time_cdc_tb|u230_iq_sample_adapter_tb|u230_app_axis_tb|u230_ctrl_core_tb|u230_ctrl_dma_tb|dma_axis_stream_tb|u230_iq_stream_bridge_tb|u230_app_wrapper_tb|u230_periph_core_tb|u230_axil_response_stall_tb|u230_ctrl_parser_recovery_tb|u230_axil_master_tb|u230_peripherals_tb|u230_spi_tb|u230_board_ctrl_tb) ;; *) echo "unknown test: $top" >&2; exit 2;; esac
++case $top in u230_clock_pipeline_tb|u230_pps_qualifier_tb|u230_clock_retention_tb|u230_clock_noise_tb|u230_tenmhz_reference_tb|u230_clock_model_tb|u230_reference_subsystem_tb|u230_ltc2630_spi_tb|u230_clock_discipline_tb|u230_reference_control_tb|u230_timed_rx_mailbox_tb|u230_timed_rx_tb|u230_pps_input_tb|u230_time_control_tb|u230_time_control_rx_only_tb|u230_iq_channel_mode_tb|u230_iq_link_small_packets_tb|u230_iq_link_faults_tb|u230_iq_link_duplex_tb|u230_iq_link_adi_tb|u230_iq_link_tb|u230_iq_subsystem_modes_tb|u230_iq_subsystem_tb|u230_pcie_app_reset_tb|u230_tx_csr_tb|u230_tx_adi_timed_tb|u230_tx_path_tb|u230_iq_rx_stream_tb|u230_rx_packet_queue_tb|u230_iq_capture_link_tb|u230_iq_capture_tb|u230_iq_dma_lifecycle_tb|u230_iq_dma_drain_tb|u230_iq_adi_tx_tb|u230_iq_timing_tb|u230_iq_clock_convert_tb|u230_timekeeper_tb|u230_time_cdc_tb|u230_iq_sample_adapter_tb|u230_app_axis_tb|u230_ctrl_core_tb|u230_ctrl_dma_tb|dma_axis_stream_tb|u230_iq_stream_bridge_tb|u230_app_wrapper_tb|u230_periph_core_tb|u230_axil_response_stall_tb|u230_ctrl_parser_recovery_tb|u230_axil_master_tb|u230_peripherals_tb|u230_spi_tb|u230_board_ctrl_tb) ;; *) echo "unknown test: $top" >&2; exit 2;; esac
+ out="$u230/build/sim/$top"
+ mkdir -p "$out"
+ sources=()
+-for name in ltc2630_spi clock_discipline reference_control pps_input time_control iq_link iq_async_bridge iq_subsystem iq_tx_stream tx_packet_queue tx_timed_player iq_rx_stream rx_stream_radio rx_packet_queue iq_capture iq_capture_radio iq_capture_ram ad9361_iq_clock_convert reset_sync pcie_app_reset timekeeper time_cdc iq_sample_adapter; do
++for name in pps_qualifier ltc2630_spi clock_discipline reference_control pps_input time_control iq_link iq_async_bridge iq_subsystem iq_tx_stream tx_packet_queue tx_timed_player iq_rx_stream rx_stream_radio rx_packet_queue iq_capture iq_capture_radio iq_capture_ram ad9361_iq_clock_convert reset_sync pcie_app_reset timekeeper time_cdc iq_sample_adapter; do
+  sources+=("$u230/rtl/u230_$name.v")
+ done
+ for name in ctrl_parser ctrl_router sys_regs ctrl_core ctrl_axil_master ctrl_spi axil_decode rf_regs peripherals board_ctrl resp_builder sdr_app sdr_endpoint; do
+diff --git a/fpga/u230/scripts/sources.tcl b/fpga/u230/scripts/sources.tcl
+index 4282d71..2c4a0cc 100644
+--- a/fpga/u230/scripts/sources.tcl
++++ b/fpga/u230/scripts/sources.tcl
+@@ -63,6 +63,7 @@ foreach rel {
+     rtl/u230_ltc2630_spi.v
+     rtl/u230_clock_discipline.v
+     rtl/u230_reference_control.v
++    rtl/u230_pps_qualifier.v
+     rtl/u230_pps_input.v
+     rtl/u230_reset_sync.v
+     rtl/u230_pcie_app_reset.v
+diff --git a/fpga/u230/tb/u230_clock_discipline_tb.sv b/fpga/u230/tb/u230_clock_discipline_tb.sv
+index bf5b998..a1da0a5 100644
+--- a/fpga/u230/tb/u230_clock_discipline_tb.sv
++++ b/fpga/u230/tb/u230_clock_discipline_tb.sv
+@@ -5,7 +5,7 @@ reg [1:0] source=0,mode=0;reg [15:0] manual=42580;
+ wire done,internal_pps,sclk,cs,din;wire [31:0] flags,period,updates,loss;wire signed [31:0] freq,phase;wire [15:0] raw;
+ always #5 clk=~clk;
+ u230_clock_discipline #(.P_CLOCK_HZ(1000),.P_PERIOD_TOLERANCE(100),.P_SPI_HALF_PERIOD(1),.P_EXTERNAL_10M(0)) dut(
+-.i_clk(clk),.i_rst(rst),.i_apply(apply),.i_source(source),.i_mode(mode),.i_raw16(manual),.i_coarse_gain(16'd40),.i_integral_gain(16'd5),.i_proportional_gain(16'd10),.i_max_step(16'd512),.i_min_raw16(16'd100),.i_max_raw16(16'd65000),.i_lock_periods(8'd4),.i_streaming(streaming),.i_gps(gps),.i_external(ext),.i_external_10m(ten),.o_apply_done(done),.o_internal_pps(internal_pps),.o_flags(flags),.o_period(period),.o_frequency_error(freq),.o_phase_error(phase),.o_raw16(raw),.o_updates(updates),.o_losses(loss),.o_sclk(sclk),.o_sync_n(cs),.o_din(din));
++.i_clk(clk),.i_rst(rst),.i_apply(apply),.i_source(source),.i_mode(mode),.i_raw16(manual),.i_coarse_gain(16'd40),.i_integral_gain(16'd1),.i_proportional_gain(16'd32),.i_max_step(16'd512),.i_min_raw16(16'd100),.i_max_raw16(16'd65000),.i_lock_periods(8'd4),.i_streaming(streaming),.i_gps(gps),.i_external(ext),.i_external_10m(ten),.o_apply_done(done),.o_internal_pps(internal_pps),.o_flags(flags),.o_period(period),.o_frequency_error(freq),.o_phase_error(phase),.o_raw16(raw),.o_updates(updates),.o_losses(loss),.o_sclk(sclk),.o_sync_n(cs),.o_din(din));
+ integer frames=0;always @(posedge cs) if(!rst)frames=frames+1;
+ task apply_config(input[1:0] s,input[1:0] m);begin @(negedge clk);source=s;mode=m;apply=1;@(negedge clk);apply=0;wait(done);@(negedge clk);end endtask
+ task pulse(input integer n);begin gps=1;repeat(10)@(negedge clk);gps=0;repeat(n-10)@(negedge clk);end endtask
+diff --git a/fpga/u230/tb/u230_clock_model_tb.sv b/fpga/u230/tb/u230_clock_model_tb.sv
+index ee271e7..bd5e8c1 100644
+--- a/fpga/u230/tb/u230_clock_model_tb.sv
++++ b/fpga/u230/tb/u230_clock_model_tb.sv
+@@ -5,7 +5,7 @@ reg [1:0] source=0,mode=0;reg [15:0] manual=42580;
+ wire done,internal_pps,sclk,cs,din;wire [31:0] flags,period,updates,loss;wire signed [31:0] freq,phase;wire [15:0] raw;
+ always #5 clk=~clk;
+ u230_clock_discipline #(.P_CLOCK_HZ(4000),.P_PERIOD_TOLERANCE(100),.P_SPI_HALF_PERIOD(1),.P_EXTERNAL_10M(0)) dut(
+-.i_clk(clk),.i_rst(rst),.i_apply(apply),.i_source(source),.i_mode(mode),.i_raw16(manual),.i_coarse_gain(16'd40),.i_integral_gain(16'd5),.i_proportional_gain(16'd10),.i_max_step(16'd512),.i_min_raw16(16'd100),.i_max_raw16(16'd65000),.i_lock_periods(8'd4),.i_streaming(streaming),.i_gps(gps),.i_external(ext),.i_external_10m(ten),.o_apply_done(done),.o_internal_pps(internal_pps),.o_flags(flags),.o_period(period),.o_frequency_error(freq),.o_phase_error(phase),.o_raw16(raw),.o_updates(updates),.o_losses(loss),.o_sclk(sclk),.o_sync_n(cs),.o_din(din));
++.i_clk(clk),.i_rst(rst),.i_apply(apply),.i_source(source),.i_mode(mode),.i_raw16(manual),.i_coarse_gain(16'd40),.i_integral_gain(16'd1),.i_proportional_gain(16'd32),.i_max_step(16'd512),.i_min_raw16(16'd100),.i_max_raw16(16'd65000),.i_lock_periods(8'd4),.i_streaming(streaming),.i_gps(gps),.i_external(ext),.i_external_10m(ten),.o_apply_done(done),.o_internal_pps(internal_pps),.o_flags(flags),.o_period(period),.o_frequency_error(freq),.o_phase_error(phase),.o_raw16(raw),.o_updates(updates),.o_losses(loss),.o_sclk(sclk),.o_sync_n(cs),.o_din(din));
+ 
+ reg [23:0] frame=0;integer actual_raw=42576,frames=0;
+ always @(negedge cs)frame=0;
+diff --git a/fpga/u230/tb/u230_reference_control_tb.sv b/fpga/u230/tb/u230_reference_control_tb.sv
+index 6ddd8dd..070328a 100644
+--- a/fpga/u230/tb/u230_reference_control_tb.sv
++++ b/fpga/u230/tb/u230_reference_control_tb.sv
+@@ -11,6 +11,7 @@ task write(input[7:0]a,input[31:0]d,input[15:0]expected);begin
+ task read_check(input[7:0]a,input[31:0]mask,input[31:0]v);begin
+  @(negedge clk);addr=a;#1;if((rd&mask)!==v)$fatal(1,"read %h = %h expected %h",a,rd,v);end endtask
+ initial begin repeat(5)@(negedge clk);rst=0;rrst=0;repeat(80)@(negedge clk);
++read_check('h50,32'hffffffff,40);read_check('h54,32'hffffffff,1);read_check('h58,32'hffffffff,32);
+ read_check(4,8,0);read_check(8,2,2);write('h10,3,0);write('h1c,2,4); // unsupported external10M
+ write('h10,1,0);write('h14,1,0);write('h6c,2,0);safe=0;write('h1c,2,7);safe=1;
+ write('h1c,2,0);timebusy=1;write('h18,123,7);repeat(100)@(negedge clk);if(!busy)$fatal(1,"did not wait time ACK");timebusy=0;wait(!busy);read_check('h0c,32'hffffffff,1);read_check('h34,15,5);
+diff --git a/fpga/u230/tb/u230_time_control_tb.sv b/fpga/u230/tb/u230_time_control_tb.sv
+index 516ecb4..4866e02 100644
+--- a/fpga/u230/tb/u230_time_control_tb.sv
++++ b/fpga/u230/tb/u230_time_control_tb.sv
+@@ -47,6 +47,11 @@ module u230_time_control_tb #(parameter integer TX_ENABLE=1);
+  put('h1c,61440000,7);put('h11c,61440000,7);put('h3c,1,7);put('h13c,1,7);put('h3c,5,7);
+  previous_slot=dut.g_link_user.u_link.r_source_slot;
+  pulse_gps();snapshot();check('h238,1);check('h244,1); // wrong source cannot apply
++ // One/two-cycle input disturbances must neither count nor execute an armed load.
++ @(negedge lclk);ext=1;@(negedge lclk);ext=0;
++ repeat(24)@(negedge lclk);
++ @(negedge lclk);ext=1;repeat(2)@(negedge lclk);ext=0;
++ repeat(24)@(negedge lclk);snapshot();check('h238,1);check('h244,1);check('h208,6);
+  pulse_ext();snapshot();check('h234,8);check('h238,2);check('h244,2);check('h23c,32'hfffffffe);check('h240,7);check('h248,6);
+  if(dut.g_link_user.u_link.r_source_slot<=previous_slot)$fatal(1,"time load changed source slot");
+  pulse_ext();snapshot();check('h238,2);check('h244,3);check('h250,2);check('h254,32'hfffffffe);check('h258,7);check('h25c,2); // one shot only
+@@ -73,12 +78,13 @@ module u230_time_control_tb #(parameter integer TX_ENABLE=1);
+  repeat(8)@(negedge lclk);pulse_ext();snapshot();check('h244,32'h01000000);
+  @(negedge lclk);dut.g_link_user.u_link.r_pps_count=32'hffffffff;
+  repeat(8)@(negedge lclk);pulse_ext();snapshot();check('h244,0);
+- // Fastest legal synchronized edge spacing, including a carry on second edge.
++ // Sub-confirmation glitches must not count; subsequent clean pulses carry.
+  @(negedge lclk);dut.g_link_user.u_link.r_pps_count=32'h0000fffe;
+  repeat(8)@(negedge lclk);
+  @(negedge lclk);ext=1;@(negedge lclk);ext=0;
+  @(negedge lclk);ext=1;@(negedge lclk);ext=0;
+- repeat(12)@(negedge lclk);snapshot();check('h244,32'h00010000);
++ repeat(20)@(negedge lclk);snapshot();check('h244,32'h0000fffe);
++ pulse_ext();pulse_ext();snapshot();check('h244,32'h00010000);
+  $display("PASS_U230_TIME_CONTROL snapshots, carries, PPS sources, one-shot/cancel, armed/stream interlocks");$finish;
+  end
+  initial begin #100000;$fatal(1,"timeout");end

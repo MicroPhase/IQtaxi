@@ -1,6 +1,10 @@
-if(NOT ENABLE_LINUX)
-    find_package(SoapySDR REQUIRED)
+if(ENABLE_LINUX)
+    return()
+endif()
 
+find_package(SoapySDR REQUIRED)
+
+if(ENABLE_E100 OR ENABLE_E200)
     SOAPY_SDR_MODULE_UTIL(
             TARGET ANTSDR_IQTAXI
             SOURCES
@@ -12,4 +16,14 @@ if(NOT ENABLE_LINUX)
             sdr_core
             sdr_driver
     )
+endif()
+
+if(ENABLE_U230_PCIE AND U230_V3PCIE_HAS_RX_STOP)
+    SOAPY_SDR_MODULE_UTIL(
+            TARGET IQTAXI_U230
+            SOURCES U230.cpp
+            LIBRARIES sdr_driver
+    )
+    add_executable(u230_soapy_rx_hw ../../../tests/u230_soapy_rx_hw.cpp)
+    target_link_libraries(u230_soapy_rx_hw PRIVATE SoapySDR)
 endif()

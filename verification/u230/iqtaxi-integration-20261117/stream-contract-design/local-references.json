@@ -1,0 +1,12 @@
+[
+  {
+    "source": "/home/wcc/mp_demo/UHD-Firmware/ettus_uhd/host/docs/sync.dox",
+    "snapshot": "uhd-sync-local.dox",
+    "sha256": "0662535c694fef878ad9d04208aaea62c7dfd7f702ace1f80bd0dfed99d268e5"
+  },
+  {
+    "source": "/home/wcc/mp_demo/UHD-Firmware/ettus_uhd/host/examples/rx_multi_samples.cpp",
+    "snapshot": "uhd-rx-multi-samples.cpp",
+    "sha256": "45b58647cbd429abf199cf57edaaff6cb3681ec1577a61881246df3cd0bc5d4f"
+  }
+]

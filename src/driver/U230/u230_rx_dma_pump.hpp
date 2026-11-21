@@ -1,25 +1,130 @@
 #pragma once
 #include "sdr/api/U230RxStream.hpp"
 #include "u230_iq_protocol.hpp"
+#include "u230_channel_mode.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
 namespace sdr { namespace driver { namespace u230 {
 
-inline void validate_rx_stream_options(const api::U230RxStreamOptions& options)
+inline void validate_rx_stream_options(const api::U230RxStreamOptions& options, bool open_ended = false)
 {
-    if (!options.packet_count || !options.packets_per_dma || options.packets_per_dma > 1024 ||
+    if ((options.packet_count == 0) != open_ended || !options.packets_per_dma || options.packets_per_dma > 1024 ||
         options.queue_depth < 2 || options.queue_depth > 64 ||
-        (options.channel_mask != 1 && options.channel_mask != 3) ||
+        !valid_channel_mask(options.channel_mask) ||
         !options.sample_rate_hz || options.sample_rate_hz > 61440000 ||
         uint64_t(options.packets_per_dma)*4096*options.queue_depth > 64*1024*1024)
         throw std::invalid_argument("invalid U230 continuous RX configuration");
+}
+
+// Each slot is DMA-owned from submit until reap, then consumer-owned until its
+// callback returns. Requests for distinct slots are posted before ARM. Hardware
+// can advance across completions without waiting for this thread or an IRQ.
+struct QueuedRxCompletion {
+    unsigned slot, bytes;
+    int error;
+};
+template<class Map, class Submit, class Reap, class Start>
+api::U230RxStreamReport run_rx_queued_pump(
+    const api::U230RxStreamOptions& options, Map map, Submit submit, Reap reap,
+    Start start, const api::U230RxPacketConsumer& consume,
+    const std::function<bool()>& should_stop = {}, const std::function<void()>& stop = {})
+{
+    const bool open_ended = bool(should_stop);
+    validate_rx_stream_options(options, open_ended);
+    const unsigned depth = std::min(options.queue_depth, uint32_t(16));
+    const unsigned block_bytes = options.packets_per_dma * 4096;
+    struct Expected { unsigned slot, bytes; };
+    std::vector<Expected> requests(depth);
+    std::vector<const uint8_t*> buffers(depth);
+    for (unsigned slot = 0; slot < depth; ++slot) {
+        auto* buffer = map(slot);
+        if (!buffer) throw std::runtime_error("U230 ring slot mapping unavailable");
+        std::memset(buffer, 0, block_bytes); // Establish mappings before ARM.
+        buffers[slot] = buffer;
+    }
+    uint64_t head = 0, tail = 0;
+    unsigned pending = 0, remaining = options.packet_count;
+    bool stopping = false, end_of_data = false;
+    const auto poll_stop = [&] {
+        if (open_ended && !stopping && should_stop()) {
+            stop();
+            stopping = true;
+        }
+    };
+    const auto post = [&](unsigned slot) {
+        const unsigned packets = open_ended ? options.packets_per_dma : std::min(remaining, options.packets_per_dma);
+        const unsigned bytes = packets * 4096;
+        submit(slot, bytes);
+        requests[head++ % depth] = {slot, bytes};
+        ++pending;
+        if (!open_ended) remaining -= packets;
+    };
+    for (unsigned slot = 0; slot < depth && (open_ended || remaining); ++slot) post(slot);
+    start();
+    api::U230RxStreamReport report;
+    using clock = std::chrono::steady_clock;
+    const unsigned channels = channel_count(options.channel_mask);
+    report.software_queue_high_water = pending;
+    while (pending) {
+        poll_stop();
+        const auto completion = reap();
+        if (open_ended && !stopping && completion.error == -EAGAIN) continue;
+        const auto expected = requests[tail++ % depth];
+        --pending;
+        const bool unused = stopping && completion.error == -ECANCELED && !completion.bytes;
+        const bool valid_payload = !completion.error && (stopping ?
+            !end_of_data && completion.bytes <= expected.bytes && completion.bytes % 4096 == 0 :
+            completion.bytes == expected.bytes);
+        if (completion.slot != expected.slot || (!unused && !valid_payload))
+            throw std::runtime_error("U230 queued RX failed/short/out-of-order DMA; ownership retained; completed=" +
+                std::to_string(report.dma_count) + " packets=" + std::to_string(report.packets) +
+                " error=" + std::to_string(completion.error) + " slot=" + std::to_string(completion.slot) +
+                " expected_slot=" + std::to_string(expected.slot) + " bytes=" + std::to_string(completion.bytes) +
+                " expected_bytes=" + std::to_string(expected.bytes) +
+                " max_consumer_ns=" + std::to_string(report.max_reissue_gap_ns));
+        if (unused || completion.bytes < expected.bytes) end_of_data = true;
+        if (unused || !completion.bytes) continue;
+        const auto* data = buffers[completion.slot];
+        const auto begin = clock::now();
+        for (unsigned offset = 0; offset < completion.bytes; offset += 4096) {
+            const auto header = decode_iq_header(data + offset, 4096, false);
+            if (header.length != 4096 || header.seq != uint16_t(report.packets))
+                throw std::runtime_error("U230 RX packet length/sequence discontinuity");
+            if (!report.packets) {
+                report.first_tick = header.timestamp;
+                if (options.timed_start && header.timestamp != options.start_tick)
+                    throw std::runtime_error("U230 timed RX first sample differs from requested source tick: expected=" +
+                        std::to_string(options.start_tick) + " actual=" + std::to_string(header.timestamp));
+                if (!open_ended)
+                    (void)checked_last_tick(report.first_tick,options.packet_count,ticks_per_packet(options.channel_mask));
+            }
+            if (header.timestamp != report.first_tick + report.samples_per_channel)
+                throw std::runtime_error("U230 RX sample timestamp discontinuity");
+            ++report.packets;
+            report.samples_per_channel += 1020 / channels;
+            report.last_tick = checked_last_tick(header.timestamp,1,1020/channels);
+            report.bytes += 4096;
+        }
+        if (consume) consume(data, completion.bytes);
+        ++report.dma_count;
+        // This measures consumer service time before replenishing one slot.
+        // Other preposted slots remain available throughout this interval.
+        const auto service_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-begin).count());
+        report.max_reissue_gap_ns = std::max(report.max_reissue_gap_ns, service_ns);
+        report.software_queue_high_water = std::max(report.software_queue_high_water, uint32_t(pending+1));
+        poll_stop();
+        if (!stopping && (open_ended || remaining)) post(completion.slot);
+    }
+    return report;
 }
 
 // 一个 DMA 生产者 + 一个包消费者。每个软件槽的所有权通过 release/acquire 交接。
@@ -48,7 +153,7 @@ api::U230RxStreamReport run_rx_dma_pump(
     std::thread consumer([&] {
         consumer_ready.store(true, std::memory_order_release);
         try {
-            const unsigned channels = options.channel_mask == 3 ? 2 : 1;
+            const unsigned channels = channel_count(options.channel_mask);
             uint64_t consumed = 0;
             for (;;) {
                 const auto end = head.load(std::memory_order_acquire);
@@ -64,12 +169,18 @@ api::U230RxStreamReport run_rx_dma_pump(
                     const auto header = decode_iq_header(slot.data.data()+offset, 4096, false);
                     if (header.length != 4096 || header.seq != uint16_t(report.packets))
                         throw std::runtime_error("U230 RX packet length/sequence discontinuity");
-                    if (report.packets == 0) report.first_tick = header.timestamp;
+                    if (report.packets == 0) {
+                        report.first_tick = header.timestamp;
+                        if (options.timed_start && header.timestamp != options.start_tick)
+                            throw std::runtime_error("U230 timed RX first sample differs from requested source tick: expected=" +
+                        std::to_string(options.start_tick) + " actual=" + std::to_string(header.timestamp));
+                        (void)checked_last_tick(report.first_tick,options.packet_count,ticks_per_packet(options.channel_mask));
+                    }
                     if (header.timestamp != report.first_tick + report.samples_per_channel)
                         throw std::runtime_error("U230 RX sample timestamp discontinuity");
                     ++report.packets;
                     report.samples_per_channel += 1020/channels;
-                    report.last_tick = header.timestamp + 1020/channels - 1;
+                    report.last_tick = checked_last_tick(header.timestamp,1,1020/channels);
                     report.bytes += 4096;
                 }
                 if (consume) consume(slot.data.data(), slot.bytes);

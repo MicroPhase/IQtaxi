@@ -1,0 +1,27 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-task2
+    Start 11: u230_device_capabilities
+1/1 Test #11: u230_device_capabilities .........***Failed    0.86 sec
+RX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+RX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+TX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+TX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+RX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+RX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+TX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+TX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+RX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+RX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+TX_PN_NEGATIVE I0/Q0/I1/Q1= 0x4 0x4 0x4 0x4
+TX_PN ms=100 I0/Q0/I1/Q1= 0x0 0x0 0x0 0x0
+RF_MUTE_FAILED no active no-OS context
+fault-path mute lost no-OS context
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.86 sec
+
+The following tests FAILED:
+	 11 - u230_device_capabilities (Failed)
+Errors while running CTest
