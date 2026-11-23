@@ -33,9 +33,11 @@ add_library(gnuradio-iqtaxi SHARED
     lib/device_context.cpp
     lib/rx_source_impl.cpp
     lib/tx_sink_impl.cpp
+    lib/u230_blocks.cpp
 )
 
-target_compile_definitions(gnuradio-iqtaxi PRIVATE gnuradio_iqtaxi_EXPORTS)
+target_compile_definitions(gnuradio-iqtaxi PRIVATE gnuradio_iqtaxi_EXPORTS
+    IQTAXI_GR_U230=$<BOOL:${ENABLE_U230_PCIE}>)
 target_compile_options(gnuradio-iqtaxi PRIVATE -fPIC)
 target_include_directories(gnuradio-iqtaxi
     PUBLIC
@@ -119,12 +121,48 @@ endif()
 if(NOT GRC_BLOCKS_DIR)
     set(GRC_BLOCKS_DIR share/gnuradio/grc/blocks)
 endif()
+if(ENABLE_U230_PCIE)
+    set(IQTAXI_GRC_COMPONENT U230GRC)
+else()
+    set(IQTAXI_GRC_COMPONENT Unspecified)
+endif()
 install(FILES
     grc/iqtaxi_rx_source.block.yml
     grc/iqtaxi_tx_sink.block.yml
     DESTINATION ${GRC_BLOCKS_DIR}
+    COMPONENT ${IQTAXI_GRC_COMPONENT}
 )
 install(PROGRAMS m300_rx_capture.py
     DESTINATION ${CMAKE_INSTALL_BINDIR}
     RENAME iqtaxi_m300_rx_capture
 )
+
+if(ENABLE_U230_PCIE)
+    install(FILES python/iqtaxi/u230_demo.py
+        DESTINATION ${GR_PYTHON_DIR}/gnuradio/iqtaxi COMPONENT U230GRC)
+    if(TARGET IQTAXI_U230)
+        install(FILES python/iqtaxi_u230.py DESTINATION ${GR_PYTHON_DIR} COMPONENT U230GRC)
+        add_test(NAME u230_grc_contract COMMAND ${PYTHON_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/u230_grc_contract_test.py)
+        set_tests_properties(u230_grc_contract PROPERTIES
+            ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python:$ENV{PYTHONPATH}"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 10)
+    endif()
+    install(FILES
+        grc/iqtaxi_u230_rx_source.block.yml
+        grc/iqtaxi_u230_tx_sink.block.yml
+        DESTINATION ${GRC_BLOCKS_DIR}
+        COMPONENT U230GRC
+    )
+    install(FILES u230_duplex.grc u230_gui_1r1t.grc u230_gui_2r2t.grc u230_gui_2r2t_simple.grc
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/gnuradio/examples/iqtaxi
+        COMPONENT U230GRC
+    )
+    add_test(NAME u230_grc_examples COMMAND ${PYTHON_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/u230_grc_examples_test.py)
+    set_tests_properties(u230_grc_examples PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    add_test(NAME u230_grc_fft COMMAND ${PYTHON_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/u230_grc_fft_test.py)
+    set_tests_properties(u230_grc_fft PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 35)
+endif()

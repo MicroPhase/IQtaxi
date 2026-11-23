@@ -1,0 +1,18 @@
+Nov 23 15:26:47 wcc-B760 kernel: python3: page allocation failure: order:8, mode:0xcc0(GFP_KERNEL), nodemask=(null),cpuset=user.slice,mems_allowed=0
+Nov 23 15:26:47 wcc-B760 kernel:  ? __alloc_pages_direct_compact+0x20b/0x240
+Nov 23 15:26:47 wcc-B760 kernel:  __alloc_pages_slowpath.constprop.0+0x976/0xa40
+Nov 23 15:26:47 wcc-B760 kernel:  __alloc_pages+0x31d/0x350
+Nov 23 15:26:47 wcc-B760 kernel:  __dma_direct_alloc_pages.constprop.0+0xa4/0x260
+Nov 23 15:26:47 wcc-B760 kernel:  dma_direct_alloc+0xdc/0x2e0
+Nov 23 15:26:47 wcc-B760 kernel:  dma_alloc_attrs+0x76/0xc0
+Nov 23 15:26:47 wcc-B760 kernel:  v3_ring_do_ioctl+0xcbd/0x1410 [v3pcie]
+Nov 23 15:26:47 wcc-B760 kernel:  v3_ring_ioctl+0x8e/0x130 [v3pcie]
+Nov 23 15:26:47 wcc-B760 kernel:  v3_ioctl+0x2d8/0x5e0 [v3pcie]
+Nov 23 15:26:47 wcc-B760 kernel:  ? v3_ioctl+0x226/0x5e0 [v3pcie]
+Nov 23 15:26:51 wcc-B760 kernel: v3pcie 0000:06:00.0: TX_RING ch=1 submitted=25 completed=25 errors=0 high_water=16 empty_count=1 max_empty_ns=1405399 max_event_gap_ns=21522243
+Nov 23 15:27:45 wcc-B760 kernel: v3pcie 0000:06:00.0: TX_RING ch=1 submitted=11320 completed=11320 errors=0 high_water=16 empty_count=1 max_empty_ns=585042 max_event_gap_ns=21754486
+Nov 23 15:27:45 wcc-B760 kernel: v3pcie 0000:06:00.0: RX_RING ch=1 submitted=11346 completed=11346 errors=14 high_water=16 empty_count=0 max_empty_ns=0 max_event_gap_ns=2552936
+Nov 23 15:29:31 wcc-B760 kernel: v3pcie 0000:06:00.0: RX_RING ch=1 submitted=6496 completed=6496 errors=15 high_water=16 empty_count=0 max_empty_ns=0 max_event_gap_ns=2269552
+Nov 23 15:29:31 wcc-B760 kernel: v3pcie 0000:06:00.0: TX_RING ch=1 submitted=6488 completed=6488 errors=0 high_water=16 empty_count=1 max_empty_ns=933546 max_event_gap_ns=21691090
+Nov 23 15:30:27 wcc-B760 kernel: v3pcie 0000:06:00.0: TX_RING ch=1 submitted=11317 completed=11317 errors=0 high_water=16 empty_count=1 max_empty_ns=1142851 max_event_gap_ns=21496284
+Nov 23 15:30:27 wcc-B760 kernel: v3pcie 0000:06:00.0: RX_RING ch=1 submitted=11346 completed=11346 errors=14 high_water=16 empty_count=0 max_empty_ns=0 max_event_gap_ns=2349005

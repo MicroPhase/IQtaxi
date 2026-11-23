@@ -33,8 +33,16 @@ uint64_t expected_lo_readback(uint64_t lo_hz, const no_os_clk* reference)
     return ((integer * ref_hz + fractional * ref_hz / RFPLL_MODULUS) / divider) & ~uint64_t{1};
 }
 
+constexpr uint32_t min_sample_rate = 2083334;
+
+bool sample_rate_matches(uint32_t requested, uint32_t actual)
+{
+    // The minimum FIR-bypass clock can read back one hertz lower after integer division.
+    return actual == requested || (requested == min_sample_rate && actual == min_sample_rate - 1);
+}
+
 void validate(const api::U230Ad9361Options& o) {
-    if(o.sample_rate_hz<2083334 || o.sample_rate_hz>61440000)
+    if(o.sample_rate_hz<min_sample_rate || o.sample_rate_hz>61440000)
         throw std::invalid_argument("U230 sample rate must be 2083334..61440000 Hz (FIR bypass)");
     if(o.reference_clk_hz<10000000 || o.reference_clk_hz>80000000)
         throw std::invalid_argument("U230 reference clock must be 10..80 MHz");
@@ -257,6 +265,45 @@ public:
             std::rethrow_exception(original);
         }
     }
+    int32_t set_rx_gain(size_t channel, int32_t gain_db) {
+        if (!ready || !phy) throw std::runtime_error("initialize AD9361 before RX gain control");
+        if (!phy->pdata->rx2tx2 || phy->pdata->split_gt)
+            throw std::runtime_error("U230 online RX gain requires the full 2R2T gain table");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        uint64_t lo = 0;
+        check(ad9361_get_rx_lo_freq(phy, &lo), "RX gain table LO readback");
+        const int32_t minimum = lo <= 1300000000ULL ? -1 : -3;
+        const int32_t maximum = lo <= 1300000000ULL ? 73 : lo <= 4000000000ULL ? 71 : 62;
+        if (gain_db < minimum || gain_db > maximum)
+            throw std::invalid_argument("U230 RX gain out of range for current LO");
+
+        // no-OS checks that this RX is already in MGC and writes only its
+        // full-table index. Do not force a mode, retune, or mute TX on failure.
+        const auto rx = static_cast<uint8_t>(channel);
+        check(ad9361_set_rx_rf_gain(phy, rx, gain_db), "set U230 RX gain");
+        int32_t applied = 0;
+        check(ad9361_get_rx_rf_gain(phy, rx, &applied), "U230 RX gain readback");
+        if (applied != gain_db) throw std::runtime_error("U230 RX gain readback mismatch");
+        return applied;
+    }
+
+    uint32_t set_tx_attenuation(size_t channel, uint32_t attenuation_mdB) {
+        if (!ready || !phy) throw std::runtime_error("initialize AD9361 before TX attenuation control");
+        if (!phy->pdata->rx2tx2 || phy->pdata->update_tx_gain_via_alert)
+            throw std::runtime_error("U230 online TX attenuation requires immediate 2R2T updates");
+        if (attenuation_mdB > 89750 || attenuation_mdB % 250)
+            throw std::invalid_argument("U230 attenuation requires 0..89750 mdB in 250 mdB steps");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        const auto tx = static_cast<uint8_t>(channel);
+        check(ad9361_set_tx_attenuation(phy, tx, attenuation_mdB), "set U230 TX attenuation");
+        uint32_t applied = 0;
+        check(ad9361_get_tx_attenuation(phy, tx, &applied), "U230 TX attenuation readback");
+        if (applied != attenuation_mdB)
+            throw std::runtime_error("U230 TX attenuation readback mismatch");
+        return applied;
+    }
     api::U230RfConfiguration read_rf_configuration() {
         if(!ready || !phy) throw std::runtime_error("initialize AD9361 before RF control");
         scoped_ad9361_context scope(&context);
@@ -287,7 +334,9 @@ public:
     }
     api::U230RfConfiguration configure_rf(const api::U230RfConfiguration& value) {
         api::U230Ad9361Options validation;
-        validation.sample_rate_hz=value.sample_rate_hz;
+        const auto requested_rate = value.sample_rate_hz == min_sample_rate - 1 ?
+            min_sample_rate : value.sample_rate_hz;
+        validation.sample_rate_hz=requested_rate;
         validation.rx_lo_hz=value.rx_lo_hz;validation.tx_lo_hz=value.tx_lo_hz;
         validation.bandwidth_hz=value.rx_bandwidth_hz;validate(validation);
         validation.bandwidth_hz=value.tx_bandwidth_hz;validate(validation);
@@ -307,36 +356,36 @@ public:
         try {
             const auto before=read_rf_configuration();
             mute_tx();
-            if(before.sample_rate_hz!=value.sample_rate_hz) {
-                check(ad9361_set_rx_sampling_freq(phy,value.sample_rate_hz),"set shared sample rate");
-                // Retune the digital interface at supported rates; never reset
-                // or allocate a second no-OS context for ordinary setters.
-                std::array<uint32_t,6> rx{},tx{};
-                check(ad9361_get_trx_clock_chain(phy,rx.data(),tx.data()),"save reconfigured clocks");
-                const auto tune=ad9361_dig_tune(phy,61440000,static_cast<dig_tune_flags>(0));
-                check(ad9361_set_trx_clock_chain(phy,rx.data(),tx.data()),"restore reconfigured clocks");
-                check(tune,"retune digital interface");
+            if(!sample_rate_matches(requested_rate,before.sample_rate_hz)) {
+                if (!phy->bypass_rx_fir || !phy->bypass_tx_fir)
+                    throw std::runtime_error("U230 sample-rate changes require RX/TX FIR bypass");
+                check(ad9361_set_rx_sampling_freq(phy,requested_rate),"set shared sample rate");
+                // The initialization sweep selects a common tap pair for 2R2T LVDS DDR.
+                // Clock changes in FIR bypass reuse those taps.
+                if (spi(REG_RX_CLOCK_DATA_DELAY) != report.rx_delay ||
+                    spi(REG_TX_CLOCK_DATA_DELAY) != report.tx_delay)
+                    throw std::runtime_error("sample-rate change altered calibrated LVDS delays");
             }
             const auto expected_rx_lo = before.rx_lo_hz == value.rx_lo_hz ? before.rx_lo_hz :
                 expected_lo_readback(value.rx_lo_hz, phy->clks[RX_REFCLK]);
             const auto expected_tx_lo = before.tx_lo_hz == value.tx_lo_hz ? before.tx_lo_hz :
                 expected_lo_readback(value.tx_lo_hz, phy->clks[TX_REFCLK]);
             const auto check_tuning = [&](const api::U230RfConfiguration& applied) {
-                if (applied.sample_rate_hz == value.sample_rate_hz && applied.rx_lo_hz == expected_rx_lo &&
+                if (sample_rate_matches(requested_rate,applied.sample_rate_hz) && applied.rx_lo_hz == expected_rx_lo &&
                     applied.tx_lo_hz == expected_tx_lo && applied.rx_bandwidth_hz == value.rx_bandwidth_hz &&
                     applied.tx_bandwidth_hz == value.tx_bandwidth_hz) return;
                 std::ostringstream error;
                 error << "U230 RF readback mismatch (actual/expected) rate="
-                      << applied.sample_rate_hz << '/' << value.sample_rate_hz
+                      << applied.sample_rate_hz << '/' << requested_rate
                       << " RX LO=" << applied.rx_lo_hz << '/' << expected_rx_lo
                       << " TX LO=" << applied.tx_lo_hz << '/' << expected_tx_lo
                       << " RX bandwidth=" << applied.rx_bandwidth_hz << '/' << value.rx_bandwidth_hz
                       << " TX bandwidth=" << applied.tx_bandwidth_hz << '/' << value.tx_bandwidth_hz;
                 throw std::runtime_error(error.str());
             };
-            if(before.rx_lo_hz!=value.rx_lo_hz)
+            if(before.rx_lo_hz!=expected_rx_lo)
                 check(ad9361_set_rx_lo_freq(phy,value.rx_lo_hz),"set shared RX LO");
-            if(before.tx_lo_hz!=value.tx_lo_hz)
+            if(before.tx_lo_hz!=expected_tx_lo)
                 check(ad9361_set_tx_lo_freq(phy,value.tx_lo_hz),"set shared TX LO");
             // Rate/LO changes may recalibrate filters; always apply both.
             check(ad9361_set_rx_rf_bandwidth(phy,value.rx_bandwidth_hz),"set RX bandwidth");
@@ -408,7 +457,8 @@ public:
             check_ready();report.rx_delay=spi(REG_RX_CLOCK_DATA_DELAY);report.tx_delay=spi(REG_TX_CLOCK_DATA_DELAY);
             check(ad9361_get_rx_sampling_freq(phy,&report.sample_rate_hz),"read RX rate");
             check(ad9361_get_tx_sampling_freq(phy,&report.tx_sample_rate_hz),"read TX rate");
-            if(report.sample_rate_hz!=o.sample_rate_hz || report.tx_sample_rate_hz!=o.sample_rate_hz)
+            if(!sample_rate_matches(o.sample_rate_hz,report.sample_rate_hz) ||
+               report.tx_sample_rate_hz!=report.sample_rate_hz)
                 throw std::runtime_error("actual RX/TX rate differs from requested rate");
             stage="RX PN observation";observe(false,o.pn_observation_ms);
             stage="TX loopback PN observation";observe(true,o.pn_observation_ms);
@@ -437,6 +487,21 @@ api::U230RfConfiguration u230_ad9361_controller::read_rf_configuration(){
     }
 }
 api::U230RfConfiguration u230_ad9361_controller::configure_rf(const api::U230RfConfiguration& value){return impl->configure_rf(value);}
+uint16_t u230_ad9361_controller::rx_gain_register(size_t channel) {
+    if (channel > 1) throw std::invalid_argument("U230 RX gain requires channel 0 or 1");
+    return channel == 0 ? REG_RX1_MANUAL_LMT_FULL_GAIN : REG_RX2_MANUAL_LMT_FULL_GAIN;
+}
+int32_t u230_ad9361_controller::set_rx_gain(size_t channel, int32_t gain_db) {
+    return impl->set_rx_gain(channel, gain_db);
+}
+std::array<uint16_t, 3> u230_ad9361_controller::tx_attenuation_registers(size_t channel) {
+    if (channel > 1) throw std::invalid_argument("U230 TX attenuation requires channel 0 or 1");
+    if (channel == 0) return {REG_TX1_ATTEN_0, REG_TX1_ATTEN_1, REG_TX2_DIG_ATTEN};
+    return {REG_TX2_ATTEN_0, REG_TX2_ATTEN_1, REG_TX2_DIG_ATTEN};
+}
+uint32_t u230_ad9361_controller::set_tx_attenuation(size_t channel, uint32_t attenuation_mdB) {
+    return impl->set_tx_attenuation(channel, attenuation_mdB);
+}
 void u230_ad9361_controller::mute_rf_tx(){impl->mute_rf_tx();}
 bool u230_ad9361_controller::initialized() const {return impl->ready;}
 }}

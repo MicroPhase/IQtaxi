@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -140,8 +141,8 @@ public:
     }
 
 #ifndef U230_CONTROL_ONLY_TEST
-    void require_rf_idle() {
-        if(_stream_active || _tx_active || _iq_fault)
+    void require_rf_idle(bool allow_owned_level_update = false) {
+        if (_iq_fault || (!allow_owned_level_update && (_stream_active || _tx_active)))
             throw U230StateError("RF control requires both IQ directions idle and healthy");
         require_time_released();
         // Also reject stale FPGA state inherited from an earlier process.
@@ -150,15 +151,25 @@ public:
         if(rx_version>2) throw U230StateError("unknown RX stream ABI cannot prove RF idle");
         if(rx_version!=0) {
             const auto status=read_axi(0x44a20008);
-            if(((status>>4)&15)!=0 || (status&0xb)!=0 ||
-               read_axi(0x44a20064)!=0 || read_axi(0x44a2000c)!=0)
+            if (_stream_active) {
+                if (((status >> 4) & 15) == 8 || read_axi(0x44a2000c))
+                    throw U230StateError("U230 RX fault prevents online RF level control");
+            } else if (((status>>4)&15)!=0 || (status&0xb)!=0 ||
+                       read_axi(0x44a20064)!=0 || read_axi(0x44a2000c)!=0) {
                 throw U230StateError("RX must be stopped, drained and flushed before RF control");
+            }
         }
         const auto tx_version=read_axi(0x44a20100);
         if(tx_version>2) throw U230StateError("unknown TX stream ABI cannot prove RF idle");
-        if(tx_version!=0 &&
-           ((read_axi(0x44a20108)&0x1b)!=0 || read_axi(0x44a20178)!=0 || read_axi(0x44a2010c)!=0))
-            throw U230StateError("TX must be stopped, drained and flushed before RF control");
+        if (tx_version != 0) {
+            const auto status = read_axi(0x44a20108);
+            if (_tx_active) {
+                if ((status & (8 | 16)) || read_axi(0x44a2010c) || read_axi(0x44a20148))
+                    throw U230StateError("U230 TX fault prevents online RF level control");
+            } else if ((status & 0x1b) || read_axi(0x44a20178) || read_axi(0x44a2010c)) {
+                throw U230StateError("TX must be stopped, drained and flushed before RF control");
+            }
+        }
     }
     U230RfConfiguration get_rf_configuration() {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
@@ -178,6 +189,32 @@ public:
             return result;
         } catch(const std::invalid_argument&) {throw;}
           catch(...) {_initialized_rate_hz=0;throw;}
+    }
+    int32_t set_rx_gain(size_t channel, int32_t gain_db) {
+        const auto address = driver::u230_ad9361_controller::rx_gain_register(channel);
+        return set_rf_level({address, address, address}, [&]{ return _ad9361->set_rx_gain(channel, gain_db); });
+    }
+    uint32_t set_tx_attenuation(size_t channel, uint32_t attenuation_mdB) {
+        const auto addresses = driver::u230_ad9361_controller::tx_attenuation_registers(channel);
+        return set_rf_level(addresses, [&]{ return _ad9361->set_tx_attenuation(channel, attenuation_mdB); });
+    }
+    template<typename Update>
+    auto set_rf_level(const std::array<uint16_t, 3>& addresses, Update update) -> decltype(update()) {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        if (!_ad9361 || !_ad9361->initialized())
+            throw U230StateError("initialize AD9361 before RF level control");
+        require_rf_idle(true);
+        // No other caller can acquire the transaction lock before the permit
+        // is removed, including on readback or transport failure.
+        _rf_level_write_addresses = addresses;
+        try {
+            const auto applied = update();
+            _rf_level_write_addresses.reset();
+            return applied;
+        } catch (...) {
+            _rf_level_write_addresses.reset();
+            throw;
+        }
     }
     U230RfStreamReport configure_rf_stream(const U230RfStreamOptions& options) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
@@ -469,9 +506,10 @@ public:
 
     U230TxStreamReport transmit_tx_until_stopped(const U230TxStreamOptions& options,
             const std::function<bool()>& should_stop, std::chrono::milliseconds stop_timeout,
-            const U230TxPayloadProducer& produce)
+            const U230TxPayloadProducer& produce, const U230TxPacketSource& source = {})
     {
-        if (!should_stop || !produce || options.packet_count || !options.use_queued_dma ||
+        if ((!source && (!should_stop || !produce)) || (source && (should_stop || produce)) ||
+            options.packet_count || !options.use_queued_dma ||
             !options.packets_per_dma || options.packets_per_dma>1024 ||
             options.queue_depth<2 || options.queue_depth>16 ||
             !options.sample_rate_hz || options.sample_rate_hz>61440000 ||
@@ -635,7 +673,7 @@ public:
                     if ((status&errors) || bool(status&muted)==bool(status&rejected))
                         throw U230StateError("invalid U230 unstarted TX STOP acknowledgement");
                     return bool(status&muted);
-                },produce,(tx_features & tx_completion_buffer) != 0);
+                },produce,(tx_features & tx_completion_buffer) != 0,source);
             const auto deadline=result.deadline;
             auto& report=result.report;
             if (started) {
@@ -986,7 +1024,11 @@ public:
     void write_spi(uint16_t address, uint8_t value)
     {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
-        if (_stream_active || _tx_active) throw std::runtime_error("RF writes are busy during RX stream");
+        const auto permitted = _rf_level_write_addresses ?
+            std::find(_rf_level_write_addresses->begin(), _rf_level_write_addresses->end(), address) !=
+                _rf_level_write_addresses->end() : !_stream_active && !_tx_active;
+        if (!permitted)
+            throw U230StateError("SPI write is not permitted in the current RF transaction");
         if (address > 0x3ff) throw std::invalid_argument("U230 SPI address must be in 0..0x3ff");
         require_capability(driver::u230::capability_spi, "SPI");
         driver::u230::request req{};
@@ -1184,7 +1226,8 @@ public:
                    control_clock::time_point deadline=control_clock::time_point::max())
     {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
-        if ((_stream_active || _tx_active) && !_stream_internal_write) throw std::runtime_error("AXI writes are busy during RX stream");
+        if (_rf_level_write_addresses || ((_stream_active || _tx_active) && !_stream_internal_write))
+            throw U230StateError("AXI write is not permitted in the current RF transaction");
         validate_axi_address(address);
         require_capability(driver::u230::capability_axi, "AXI");
         driver::u230::request req{};
@@ -1336,6 +1379,7 @@ private:
     uint32_t _stream_rate_hz = 0, _tx_rate_hz = 0;
     uint32_t _stream_mask = 1, _tx_mask = 1;
     bool _stream_internal_write = false;
+    std::optional<std::array<uint16_t, 3>> _rf_level_write_addresses;
     std::recursive_mutex _transaction_mutex;
     U230ControlInfo _info{};
 #ifndef U230_CONTROL_ONLY_TEST
@@ -1359,6 +1403,10 @@ U230TxStreamReport U230ControlDevice::transmitTxUntilStopped(const U230TxStreamO
         const U230TxPayloadProducer& produce)
 { return _impl->transmit_tx_until_stopped(options,should_stop,timeout,produce); }
 
+U230TxStreamReport U230ControlDevice::transmitTxUntilDrained(const U230TxStreamOptions& options,
+        std::chrono::milliseconds timeout, const U230TxPacketSource& source)
+{ return _impl->transmit_tx_until_stopped(options,{},timeout,{},source); }
+
 U230RxStreamReport U230ControlDevice::receiveRxStream(const U230RxStreamOptions& options, const U230RxPacketConsumer& consume)
 { return _impl->receive_rx_stream(options,consume); }
 
@@ -1381,6 +1429,8 @@ std::vector<uint8_t> U230ControlDevice::captureRx0(uint32_t samples,uint32_t pac
 #ifndef U230_CONTROL_ONLY_TEST
 U230RfConfiguration U230ControlDevice::getRfConfiguration() { return _impl->get_rf_configuration(); }
 U230RfConfiguration U230ControlDevice::configureRf(const U230RfConfiguration& value) { return _impl->configure_rf(value); }
+int32_t U230ControlDevice::setRxGain(size_t channel, int32_t gain_db) { return _impl->set_rx_gain(channel, gain_db); }
+uint32_t U230ControlDevice::setTxAttenuation(size_t channel, uint32_t attenuation_mdB) { return _impl->set_tx_attenuation(channel, attenuation_mdB); }
 U230RfStreamReport U230ControlDevice::configureRfStream(const U230RfStreamOptions& options) { return _impl->configure_rf_stream(options); }
 void U230ControlDevice::muteRfTx() { _impl->mute_rf_tx(); }
 U230Ad9361Report U230ControlDevice::initializeAd9361(const U230Ad9361Options& options) { return _impl->initialize_ad9361(options); }

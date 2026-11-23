@@ -1,0 +1,161 @@
+
+[drain-1-37.log]
+PASS_TX_PACKET_DRAIN mask=1 packets=37 dma=3 checked=37740 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=37 samples_per_channel=37740 first_tick=153511805811 last_tick=153511843550 dma_count=3 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=40754 max_dma_wait_ns=577246 rx_packets=60037 rx_first_tick=153505661811 loopback_checked=37740 first_rx_data_tick=153511805824 last_rx_data_tick=153511843563 loopback_latency_ticks=13 elapsed_s=1.24838
+
+[drain-1-4133.log]
+PASS_TX_PACKET_DRAIN mask=1 packets=4133 dma=19 checked=4215660 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=4133 samples_per_channel=4215660 first_tick=153590044782 last_tick=153594260441 dma_count=19 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=308263 max_dma_wait_ns=2977048 rx_packets=64133 rx_first_tick=153583900782 loopback_checked=4215660 first_rx_data_tick=153590044795 last_rx_data_tick=153594260454 loopback_latency_ticks=13 elapsed_s=1.31549
+
+[drain-1-5.log]
+PASS_TX_PACKET_DRAIN mask=1 packets=5 dma=2 checked=5100 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=5 samples_per_channel=5100 first_tick=153434047018 last_tick=153434052117 dma_count=2 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=6560 max_dma_wait_ns=33678 rx_packets=60005 rx_first_tick=153427903018 loopback_checked=5100 first_rx_data_tick=153434047031 last_rx_data_tick=153434052130 loopback_latency_ticks=13 elapsed_s=1.24733
+
+[drain-2-37.log]
+PASS_TX_PACKET_DRAIN mask=2 packets=37 dma=3 checked=37740 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=37 samples_per_channel=37740 first_tick=153750203081 last_tick=153750240820 dma_count=3 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=25248 max_dma_wait_ns=1911115 rx_packets=60037 rx_first_tick=153744059081 loopback_checked=37740 first_rx_data_tick=153750203094 last_rx_data_tick=153750240833 loopback_latency_ticks=13 elapsed_s=1.24798
+
+[drain-2-4133.log]
+PASS_TX_PACKET_DRAIN mask=2 packets=4133 dma=19 checked=4215660 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=4133 samples_per_channel=4215660 first_tick=153828537275 last_tick=153832752934 dma_count=19 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=524416 max_dma_wait_ns=2100270 rx_packets=64133 rx_first_tick=153822393275 loopback_checked=4215660 first_rx_data_tick=153828537288 last_rx_data_tick=153832752947 loopback_latency_ticks=13 elapsed_s=1.31602
+
+[drain-2-5.log]
+PASS_TX_PACKET_DRAIN mask=2 packets=5 dma=2 checked=5100 zero_tail_ticks=55055987
+PASS_TX_DUPLEX packets=5 samples_per_channel=5100 first_tick=153671902001 last_tick=153671907100 dma_count=2 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=4093 max_dma_wait_ns=22122 rx_packets=60005 rx_first_tick=153665758001 loopback_checked=5100 first_rx_data_tick=153671902014 last_rx_data_tick=153671907113 loopback_latency_ticks=13 elapsed_s=1.24751
+
+[drain-3-37.log]
+PASS_TX_PACKET_DRAIN mask=3 packets=37 dma=3 checked=18870 zero_tail_ticks=24455987
+PASS_TX_DUPLEX packets=37 samples_per_channel=18870 first_tick=153337352594 last_tick=153337371463 dma_count=3 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=25575 max_dma_wait_ns=984540 rx_packets=60037 rx_first_tick=153331208594 loopback_checked=18870 first_rx_data_tick=153337352607 last_rx_data_tick=153337371476 loopback_latency_ticks=13 elapsed_s=0.74961
+
+[drain-3-4133.log]
+PASS_TX_PACKET_DRAIN mask=3 packets=4133 dma=19 checked=2107830 zero_tail_ticks=24455987
+PASS_TX_DUPLEX packets=4133 samples_per_channel=2107830 first_tick=153384838932 last_tick=153386946761 dma_count=19 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=355393 max_dma_wait_ns=1991796 rx_packets=64133 rx_first_tick=153378694932 loopback_checked=2107830 first_rx_data_tick=153384838945 last_rx_data_tick=153386946774 loopback_latency_ticks=13 elapsed_s=0.783275
+
+[drain-3-5.log]
+PASS_TX_PACKET_DRAIN mask=3 packets=5 dma=2 checked=2550 zero_tail_ticks=24455987
+PASS_TX_DUPLEX packets=5 samples_per_channel=2550 first_tick=153289952891 last_tick=153289955440 dma_count=2 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=12392 max_dma_wait_ns=26325 rx_packets=60005 rx_first_tick=153283808891 loopback_checked=2550 first_rx_data_tick=153289952904 last_rx_data_tick=153289955453 loopback_latency_ticks=13 elapsed_s=0.749018
+
+[final-drain-3-4133.log]
+PASS_TX_PACKET_DRAIN mask=3 packets=4133 dma=19 checked=2107830 zero_tail_ticks=24455987
+PASS_TX_DUPLEX packets=4133 samples_per_channel=2107830 first_tick=162459616721 last_tick=162461724550 dma_count=19 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=173634 max_dma_wait_ns=2125366 rx_packets=64133 rx_first_tick=162453472721 loopback_checked=2107830 first_rx_data_tick=162459616734 last_rx_data_tick=162461724563 loopback_latency_ticks=13 elapsed_s=0.783118
+
+[final-drain-3-5.log]
+PASS_TX_PACKET_DRAIN mask=3 packets=5 dma=2 checked=2550 zero_tail_ticks=24455987
+PASS_TX_DUPLEX packets=5 samples_per_channel=2550 first_tick=162413287752 last_tick=162413290301 dma_count=2 max_reissue_gap_ns=0 queued_dma=1 max_fill_ns=3048 max_dma_wait_ns=29871 rx_packets=60005 rx_first_tick=162407143752 loopback_checked=2550 first_rx_data_tick=162413287765 last_rx_data_tick=162413290314 loopback_latency_ticks=13 elapsed_s=0.748411
+
+[native-1-both-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-1-both.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=185087588059 last=185091803718
+PASS_NATIVE_DUPLEX mask=1 order=both rx_samples=3133440 rx_gap_events=0
+
+[native-1-rx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-1-rx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=184889472720 last=184893688379
+PASS_NATIVE_DUPLEX mask=1 order=rx-first rx_samples=4692992 rx_gap_events=0
+
+[native-1-tx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-1-tx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=184690258440 last=184694474099
+PASS_NATIVE_TX packets=5 ticks=5100 first=184696147494 last=184696152593
+PASS_NATIVE_DUPLEX mask=1 order=tx-first rx_samples=7572480 rx_gap_events=0
+
+[native-2-both-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-2-both.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=185685657921 last=185689873580
+PASS_NATIVE_DUPLEX mask=2 order=both rx_samples=2987008 rx_gap_events=0
+
+[native-2-rx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-2-rx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=185487154569 last=185491370228
+PASS_NATIVE_DUPLEX mask=2 order=rx-first rx_samples=4476928 rx_gap_events=0
+
+[native-2-tx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-2-tx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=4215660 first=185287227395 last=185291443054
+PASS_NATIVE_TX packets=5 ticks=5100 first=185293155127 last=185293160226
+PASS_NATIVE_DUPLEX mask=2 order=tx-first rx_samples=7646208 rx_gap_events=0
+
+[native-3-both-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-both.log]
+PASS_NATIVE_TX packets=4133 ticks=2107830 first=182292889229 last=182294997058
+PASS_NATIVE_DUPLEX mask=3 order=both rx_samples=2350080 rx_gap_events=0
+
+[native-3-rx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-rx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=2107830 first=182095921259 last=182098029088
+PASS_NATIVE_DUPLEX mask=3 order=rx-first rx_samples=2872320 rx_gap_events=0
+
+[native-3-starve-1-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-starve-1.log]
+U230_TX_PRE_CLEANUP status=0x9 parser=0x0 player=2 played=407999 first_tick=194792192587 last_tick=194792600585 fault_tick=194792600586 fault_target=194792600522 fault_flags=0x8000002c reader_status=0x7c1fe33
+PASS_NATIVE_STARVATION reason=U230 TX application stopped supplying IQ packets
+PASS_NATIVE_TX packets=5 ticks=2550 first=194832496230 last=194832498779
+PASS_NATIVE_DUPLEX mask=3 order=starve rx_samples=41779200 rx_gap_events=0
+
+[native-3-starve-2-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-starve-2.log]
+U230_TX_PRE_CLEANUP status=0x9 parser=0x0 player=2 played=407999 first_tick=195026203160 last_tick=195026611158 fault_tick=195026611159 fault_target=195026611095 fault_flags=0x8000002c reader_status=0x7c1fe33
+PASS_NATIVE_STARVATION reason=U230 TX application stopped supplying IQ packets
+PASS_NATIVE_TX packets=5 ticks=2550 first=195066552466 last=195066555015
+PASS_NATIVE_DUPLEX mask=3 order=starve rx_samples=41909760 rx_gap_events=0
+
+[native-3-starve-3-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-starve-3.log]
+U230_TX_PRE_CLEANUP status=0x9 parser=0x0 player=2 played=407999 first_tick=195261456833 last_tick=195261864831 fault_tick=195261864832 fault_target=195261864768 fault_flags=0x8000002c reader_status=0x7c1fe33
+PASS_NATIVE_STARVATION reason=U230 TX application stopped supplying IQ packets
+PASS_NATIVE_TX packets=5 ticks=2550 first=195301555280 last=195301557829
+PASS_NATIVE_DUPLEX mask=3 order=starve rx_samples=41648640 rx_gap_events=0
+
+[native-3-sustained.log]
+PASS_NATIVE_TX packets=1200000 ticks=612000000 first=189228670667 last=189840670666
+PASS_NATIVE_TX packets=5 ticks=2550 first=189842410510 last=189842413059
+PASS_NATIVE_DUPLEX mask=3 order=tx-first rx_samples=615398640 rx_gap_events=0
+
+[native-3-tx-first-idle.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1
+
+[native-3-tx-first.log]
+PASS_NATIVE_TX packets=4133 ticks=2107830 first=181896762112 last=181898869941
+PASS_NATIVE_TX packets=5 ticks=2550 first=181900552855 last=181900555404
+PASS_NATIVE_DUPLEX mask=3 order=tx-first rx_samples=5614080 rx_gap_events=0
+
+[final-legacy-3-both.log]
+PASS_DUPLEX_STOP mask=3 order=both round=1 rx_packets=16754 rx_dma=66 rx_last=185859817707 tx_packets=6176 tx_dma=26 tx_last=185860566927 checked=2400527 delay=13 survivor_target=0
+PASS_DUPLEX_STOP mask=3 order=both round=2 rx_packets=16757 rx_dma=66 rx_last=185884546700 tx_packets=6176 tx_dma=26 tx_last=185885294390 checked=2402057 delay=13 survivor_target=0
+
+[final-legacy-3-rx-first.log]
+PASS_PEER_REOPEN mask=3 order=rx-first round=1 old_checked=2403077 reopened_checked=2296020
+PASS_DUPLEX_STOP mask=3 order=rx-first round=1 rx_packets=4502 rx_dma=18 rx_last=185794648936 tx_packets=29472 tx_dma=117 tx_last=185798749544 checked=2296020 delay=13 survivor_target=185795004071
+PASS_PEER_REOPEN mask=3 order=rx-first round=2 old_checked=2386757 reopened_checked=2272560
+PASS_DUPLEX_STOP mask=3 order=rx-first round=2 rx_packets=4456 rx_dma=18 rx_last=185831216265 tx_packets=29472 tx_dma=117 tx_last=185835361139 checked=2272560 delay=13 survivor_target=185831574149
+
+[final-legacy-3-tx-first.log]
+PASS_PEER_REOPEN mask=3 order=tx-first round=1 old_checked=3149760 reopened_checked=3019200
+PASS_DUPLEX_STOP mask=3 order=tx-first round=1 rx_packets=38204 rx_dma=150 rx_last=185726372719 tx_packets=5920 tx_dma=25 tx_last=185725795122 checked=3019200 delay=13 survivor_target=185726128567
+PASS_PEER_REOPEN mask=3 order=tx-first round=2 old_checked=3149760 reopened_checked=3149760
+PASS_DUPLEX_STOP mask=3 order=tx-first round=2 rx_packets=38503 rx_dma=151 rx_last=185761433144 tx_packets=6176 tx_dma=26 tx_last=185760829423 checked=3149760 delay=13 survivor_target=185761183611
+
+[final-native-state.log]
+PASS_FINAL_STATE build_id=2052203c MODE_READY=1 RX_IDLE=1 TX_IDLE=1 DAC_ZERO=4 BIST_OFF=1 LOOPBACK_OFF=1

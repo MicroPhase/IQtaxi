@@ -1,0 +1,278 @@
+options:
+  parameters:
+    author: ''
+    category: '[GRC Hier Blocks]'
+    cmake_opt: ''
+    comment: ''
+    copyright: ''
+    description: ''
+    gen_cmake: 'On'
+    gen_linking: dynamic
+    generate_options: qt_gui
+    hier_block_src_path: '.:'
+    id: u230_gui_1r1t
+    max_nouts: '0'
+    output_language: python
+    placement: (0,0)
+    qt_qss_theme: ''
+    realtime_scheduling: ''
+    run: 'True'
+    run_command: '{python} -u {filename}'
+    run_options: prompt
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    title: U230 PCIe 1R1T
+    window_size: (1000,1000)
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+
+blocks:
+- name: bb_freq
+  id: variable_qtgui_range
+  parameters:
+    comment: ''
+    gui_hint: 0,0,1,2
+    label: TX baseband tone (Hz)
+    min_len: '200'
+    orient: Qt.Horizontal
+    rangeType: float
+    start: '-2000000'
+    step: '10000'
+    stop: '2000000'
+    value: '1000000'
+    widget: counter_slider
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [576, 8]
+    rotation: 0
+    state: enabled
+- name: rx_gain
+  id: variable
+  parameters:
+    comment: ''
+    value: '20'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [608, 220.0]
+    rotation: 0
+    state: enabled
+- name: rx_lo_freq
+  id: variable
+  parameters:
+    comment: ''
+    value: '1860000000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [776, 228.0]
+    rotation: 0
+    state: enabled
+- name: rx_rf_bandwidth
+  id: variable
+  parameters:
+    comment: ''
+    value: '56000000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [920, 100]
+    rotation: 0
+    state: enabled
+- name: tx_att
+  id: variable
+  parameters:
+    comment: ''
+    value: '10'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [936, 244.0]
+    rotation: 0
+    state: enabled
+- name: tx_lo_freq
+  id: variable
+  parameters:
+    comment: ''
+    value: '1860000000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [608, 304.0]
+    rotation: 0
+    state: enabled
+- name: display_rx0
+  id: blocks_keep_m_in_n
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: Keep a full 32768-point FFT window and space for two snapshots.
+    m: '32768'
+    maxoutbuf: '0'
+    minoutbuf: '65536'
+    n: '524288'
+    offset: '0'
+    type: complex
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [264, 300.0]
+    rotation: 0
+    state: enabled
+- name: live_rf_levels
+  id: snippet
+  parameters:
+    alias: ''
+    code: "from gnuradio.iqtaxi.u230_demo import install_level_controls, install_tuning_controls\n\
+      levels = install_level_controls(self, (self.rx_gain,), (self.tx_att,))\ndef\
+      \ update_display(rate, rx_lo, tx_lo):\n    self.set_rx_lo_freq(rx_lo)\n    self.set_tx_lo_freq(tx_lo)\n\
+      \    self.set_samp_rate(rate)\ninstall_tuning_controls(self, self.rx_lo_freq,\
+      \ self.tx_lo_freq,\n                        self.rx_rf_bandwidth, update_display,\
+      \ levels)"
+    comment: ''
+    priority: '0'
+    section: main_after_init
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [800, 8]
+    rotation: 0
+    state: enabled
+- name: qtgui_sink_x_0
+  id: qtgui_sink_x
+  parameters:
+    affinity: ''
+    alias: ''
+    bw: samp_rate
+    comment: ''
+    fc: rx_lo_freq
+    fftsize: '1024'
+    gui_hint: ''
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    name: '""'
+    plotconst: 'True'
+    plotfreq: 'True'
+    plottime: 'True'
+    plotwaterfall: 'True'
+    rate: '10'
+    showports: 'False'
+    showrf: 'True'
+    type: complex
+    wintype: firdes.WIN_BLACKMAN_hARRIS
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [416, 284.0]
+    rotation: 0
+    state: true
+- name: rx
+  id: iqtaxi_rx_source
+  parameters:
+    addr: '0'
+    affinity: ''
+    alias: ''
+    center_freq: rx_lo_freq
+    channels: '1'
+    comment: ''
+    device: '"U230_PCIE"'
+    gain: rx_gain
+    gain_ch1: '10'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    rf_bandwidth: rx_rf_bandwidth
+    sample_rate: samp_rate
+    samples_per_work: '4096'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [56, 264.0]
+    rotation: 0
+    state: enabled
+- name: samp_rate
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Startup sample rate (Hz)
+    short_id: ''
+    type: intx
+    value: '61440000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [192, 8]
+    rotation: 0
+    state: enabled
+- name: tone
+  id: analog_sig_source_x
+  parameters:
+    affinity: ''
+    alias: ''
+    amp: '0.125'
+    comment: ''
+    freq: bb_freq
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    offset: '0'
+    phase: '0'
+    samp_rate: samp_rate
+    type: complex
+    waveform: analog.GR_COS_WAVE
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [56, 516.0]
+    rotation: 0
+    state: enabled
+- name: tx
+  id: iqtaxi_tx_sink
+  parameters:
+    addr: '0'
+    affinity: ''
+    alias: ''
+    attenuation: tx_att
+    attenuation_ch1: '0'
+    center_freq: tx_lo_freq
+    channels: '1'
+    comment: ''
+    device: '"U230_PCIE"'
+    sample_rate: samp_rate
+    samples_per_packet: '1024'
+    start_delay_ms: '0'
+    timed: 'False'
+    tx_mode: muted
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [336, 512.0]
+    rotation: 0
+    state: enabled
+
+connections:
+- [display_rx0, '0', qtgui_sink_x_0, '0']
+- [rx, '0', display_rx0, '0']
+- [tone, '0', tx, '0']
+
+metadata:
+  file_format: 1

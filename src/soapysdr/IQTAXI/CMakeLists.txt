@@ -24,6 +24,9 @@ if(ENABLE_U230_PCIE AND U230_V3PCIE_HAS_RX_STOP)
             SOURCES U230.cpp
             LIBRARIES sdr_driver
     )
+    if(U230_V3PCIE_HAS_CANCEL)
+        target_compile_definitions(IQTAXI_U230 PRIVATE IQTAXI_SOAPY_U230_TX)
+    endif()
     add_executable(u230_soapy_rx_hw ../../../tests/u230_soapy_rx_hw.cpp)
     target_link_libraries(u230_soapy_rx_hw PRIVATE SoapySDR)
 endif()

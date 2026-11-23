@@ -1,0 +1,58 @@
+id: iqtaxi_u230_rx_source
+label: U230 RX Source
+category: '[IQTAXI]'
+flags: throttle
+
+parameters:
+- id: addr
+  label: FPGA ID
+  dtype: string
+  default: '0'
+- id: sample_rate
+  label: Sample Rate
+  dtype: real
+  default: samp_rate
+- id: center_freq
+  label: Center Frequency
+  dtype: real
+  default: 100e6
+- id: rf_bandwidth
+  label: RX RF Bandwidth (Hz)
+  dtype: real
+  default: '3000000'
+- id: channel_mask
+  label: Physical Channels
+  dtype: int
+  default: '1'
+  options: ['1', '2', '3']
+  option_labels: [Channel 1, Channel 2, Both channels]
+- id: gain
+  label: First Selected Channel Gain (dB)
+  dtype: real
+  default: '20'
+- id: gain_ch1
+  label: Second Channel Gain (dB)
+  dtype: real
+  default: '20'
+  hide: ${ 'none' if channel_mask == 3 else 'all' }
+
+outputs:
+- domain: stream
+  dtype: complex
+  label: RX
+  multiplicity: ${ 2 if channel_mask == 3 else 1 }
+
+templates:
+  imports: from gnuradio import iqtaxi
+  make: iqtaxi.u230_rx_source(${addr}, ${sample_rate}, ${center_freq}, ${channel_mask}, ${gain}, ${gain_ch1}, ${rf_bandwidth})
+  callbacks:
+  - set_gain(${gain})
+  - "${'set_gain_ch1(%s)' % gain_ch1 if channel_mask() == 3 else ''}"
+
+documentation: |-
+  Port 0 is the selected channel in single-channel mode. In dual-channel
+  mode, port 0 and port 1 map to the first and second physical channels.
+  Gain can be changed while streaming. RX RF bandwidth is set at startup.
+  RX and TX on the same FPGA ID require matching channel masks and sample rates.
+
+file_format: 1

@@ -1,0 +1,62 @@
+id: iqtaxi_u230_tx_sink
+label: U230 TX Sink
+category: '[IQTAXI]'
+flags: throttle
+
+parameters:
+- id: addr
+  label: FPGA ID
+  dtype: string
+  default: '0'
+- id: sample_rate
+  label: Sample Rate
+  dtype: real
+  default: samp_rate
+- id: center_freq
+  label: Center Frequency
+  dtype: real
+  default: 100e6
+- id: channel_mask
+  label: Physical Channels
+  dtype: int
+  default: '1'
+  options: ['1', '2', '3']
+  option_labels: [Channel 1, Channel 2, Both channels]
+- id: attenuation
+  label: First Selected Channel Attenuation (dB)
+  dtype: real
+  default: '60'
+- id: attenuation_ch1
+  label: Second Channel Attenuation (dB)
+  dtype: real
+  default: '60'
+  hide: ${ 'none' if channel_mask == 3 else 'all' }
+- id: tx_mode
+  label: TX Mode
+  dtype: enum
+  default: muted
+  options: [muted, rf]
+  option_labels: [Muted, RF]
+
+inputs:
+- domain: stream
+  dtype: complex
+  label: TX
+  multiplicity: ${ 2 if channel_mask == 3 else 1 }
+
+templates:
+  imports: from gnuradio import iqtaxi
+  make: iqtaxi.u230_tx_sink(${addr}, ${sample_rate}, ${center_freq}, ${channel_mask}, ${attenuation}, ${attenuation_ch1}, "${tx_mode}")
+  callbacks:
+  - set_attenuation(${attenuation})
+  - "${'set_attenuation_ch1(%s)' % attenuation_ch1 if channel_mask() == 3 else ''}"
+
+documentation: |-
+  Port 0 is the selected channel in single-channel mode. In dual-channel
+  mode, port 0 and port 1 map to the first and second physical channels.
+  RX and TX on the same FPGA ID require matching channel masks and sample rates.
+  Muted mode exercises the digital TX player with the DAC set to zero.
+  Finite inputs should be multiples of 1020 samples per channel in single-channel
+  mode or 510 in dual-channel mode. The sink submits complete packets only.
+
+file_format: 1

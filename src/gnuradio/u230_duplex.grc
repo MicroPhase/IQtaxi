@@ -1,0 +1,84 @@
+options:
+  parameters:
+    id: u230_duplex
+    title: U230 Muted Duplex
+    generate_options: no_gui
+    run_options: run
+    output_language: python
+  states:
+    coordinate: [8, 8]
+    state: enabled
+
+blocks:
+- name: samp_rate
+  id: variable
+  parameters:
+    value: '4000000'
+  states:
+    coordinate: [288, 8]
+    state: enabled
+- name: rx
+  id: iqtaxi_u230_rx_source
+  parameters:
+    addr: '0'
+    sample_rate: samp_rate
+    center_freq: 100e6
+    channel_mask: '1'
+  states:
+    coordinate: [32, 136]
+    state: enabled
+- name: rx_head
+  id: blocks_head
+  parameters:
+    type: complex
+    num_items: '2088960'
+  states:
+    coordinate: [288, 156]
+    state: enabled
+- name: rx_data
+  id: blocks_null_sink
+  parameters:
+    type: complex
+  states:
+    coordinate: [480, 156]
+    state: enabled
+- name: tone
+  id: analog_sig_source_x
+  parameters:
+    type: complex
+    samp_rate: samp_rate
+    waveform: analog.GR_COS_WAVE
+    freq: 100e3
+    amp: '0.125'
+    offset: '0'
+  states:
+    coordinate: [32, 304]
+    state: enabled
+- name: tx_head
+  id: blocks_head
+  parameters:
+    type: complex
+    num_items: '2088960'
+  states:
+    coordinate: [288, 345]
+    state: enabled
+- name: tx
+  id: iqtaxi_u230_tx_sink
+  parameters:
+    addr: '0'
+    sample_rate: samp_rate
+    center_freq: 100e6
+    channel_mask: '1'
+    tx_mode: muted
+  states:
+    coordinate: [480, 304]
+    state: enabled
+
+connections:
+- [rx, '0', rx_head, '0']
+- [rx_head, '0', rx_data, '0']
+- [tone, '0', tx_head, '0']
+- [tx_head, '0', tx, '0']
+
+metadata:
+  file_format: 1

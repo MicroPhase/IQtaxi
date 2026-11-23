@@ -53,3 +53,19 @@ AD9361、ADI、LVDS 始终物理 2R2T，不能用主机单路选项改变芯片�
 三个示例 `u230_rx_stream`、`u230_tx_duplex`、`u230_rf_stream` 均支持 `--mask 1|2|3`；mask2 的标记/单音对应真正 CH1（Fs/32），不是把 CH0 内容改名。两个 RX 输出入口均保存同名 `.meta.json`。原始协议包头不含 mask/rate，不能丢失 sidecar 后靠 payload 猜通道。
 
 本轮是离线功能与回归验证，不代表新 bit、STA/CDC、RF 实测或长期吞吐验收通过。srsRAN/OAI 后续适配还需完成按采样率的时间换算、采样时间同步、应用调度提前量、迟到/欠载处理及 RF 边界延迟标定；尚未实现或验证这些应用后端。上述 `--run` 命令仅为未来有明确接线/频点与发射授权后的操作示例，本轮未执行。
+
+## TX 完整包排空
+
+`U230ControlDevice::transmitTxUntilDrained` 接收一个逐包 source。每次返回 `true` 表示已填好 4080 字节 payload，返回 `false` 表示输入已经封闭且前面的完整 IQ 包都已交付。源回调需要为等待设定期限，遇到供数中断应抛出错误。采样率和物理通道顺序沿用上述 TX 约定，`packet_count` 设为 0。
+
+最后一笔数据 DMA 可以短于配置的批次，长度仍按 4096 字节 IQ 包对齐。数据之后发送 EOB，返回值通过 DAC 回读核验已播放样本数和首末 tick。预约起播前结束供数时，已交付的包仍按预约播放。从 source 返回 `false` 起计结算时限，时限包含剩余预约等待。空输入返回零包、零样本。
+
+在 AD9361 内部回环下执行 `u230_tx_duplex --run --tx-drain --mask 3 --packets 37` 可检查短 DMA 批次、逐样本回环与末尾静音。公共 TX 适配见下节，非整包样本收尾仍待实现。
+
+## IQTAXI Device 公共 TX
+
+使用 `Device::get_tx_stream()` 与 `queryU230TxStreamer()` 在同一设备会话中配置 TX。功能由已审核的 FPGA TX CSR 版本/特性和构建时 DMA 结算 ABI 门控。先初始化 AD9361 并配置 RF，再开流。TX stream 不改动 DAC 来源、LO 或衰减。和 RX 并跑时使用相同物理 mask、采样率。`set_channel_mask()` 在流停止后调用。
+
+`set_stream_tx_start()` 开启应用队列。队列接收每物理通道一份交错 I/Q 的 CS16 或 CF32 缓冲区。一次写入的样本数必须是 `get_max_num_samps()` 的整数倍，双通道每包 510 个样本时刻，单通道每包 1020 个。`send()` 返回已接收的每通道样本数，调用方推进指针后重试短写。`send_nonblocking()` 在队列满时返回 0。启动前有 512 包预填，短会话可直接 STOP 并排空，空会话无需启动播放器。
+
+`set_stream_tx_stop()` 封闭队列、唤醒写者并等待 FPGA 核对播放，通过 `playback_report()` 查询已完成的包数、样本数和首末 tick。应用供数中断由后台报错，STOP 将错误传给调用者并清理会话。应用预约时间戳、SOB/EOB 和非整包突发当前不支持。SoapySDR 应用层会先把分段输入拼为完整 IQ 包，见 [SoapySDR TX](U230_SOAPYSDR.md#tx-与同设备双工)。

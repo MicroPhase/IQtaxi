@@ -1,13 +1,29 @@
 # U230 上位机当前状态与文档入口
 
-更新日期为 2026-11-21。此文档区分已有专用底层 API 与待接入的 IQTAXI 公共设备/插件，不作为功能已交付的泛化声明。
+更新日期：2026-11-23。U230 已接入公共 `Device`、GNU Radio 原生收发块和 Gqrx 接收；还不是发布版本。下方旧日期的条目只记录对应产物和当时结论。
+
+## 2026-11-23：当前开发基线与使用入口
+
+- 已验证开发基线为 [FPGA `2052203c`](/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/baselines/2026-11-21-u230-working-2052203c/README.md)，匹配 `v3pcie D79C47961059634FF56A49B` 和同源 `libv3pcie`。IQTAXI `a363adf` 是较早的 RX 检查点，公共 TX、Soapy TX、原生 GNU Radio 及 GRC 后续在工作树验证，不等于已发布或被该提交覆盖。
+- **Task 1–2 已按 Linux 范围验收。** 统一设备工厂、显式 RF 初始化和公共时间/PPS/参考能力见 [Device](U230_DEVICE.md) 与[能力说明](U230_CAPABILITIES.md)。Windows 未构建验证。
+- **Task 3–4 部分验收。** 公共 RX/TX 共用会话，61.44 MS/s 三 mask × 三 STOP 顺序通过；真实 RX DMA 超时及同代次取消恢复已验证 5 轮。真实 TX DMA 结算超时、任意 N 样本和尾包仍开放，TX 断供注入不替代这些用例。
+- **Task 5–6 部分验收。** [SoapySDR / Gqrx](U230_SOAPYSDR.md) 在 4 MS/s 验证连续收发和实际接收；[GNU Radio](U230_GNURADIO.md) 原生插件直接接 IQTAXI，已归档三轮 60 秒 `2R2T @ 61.44 MS/s`、RX 真实路径/TX 静音结果。简洁 2R2T 示例的双路 FFT 切换有[成功与失败日志](../verification/u230/iqtaxi-integration-20261117/grc-simple-2052203c-20261123/README.md)。Soapy 定时/突发、GNU Radio `rx_time`/间断标签与定时突发未交付。
+- **Task 7 未放行。** DMA 分配失败、RX 应用 FIFO 溢出和历史 TX 欠载分开跟踪。先补可归因的短测和真实 TX 超时恢复，再执行 1/10/60 分钟、固定主机压力和并发控制、冷启动/重枚举/回滚及签核。双板 PPS/共同未来 tick、首样本偏差和失锁仍待实机。
+
+逐项证据、退出条件与下一步见 [Task 1–7 计划](superpowers/plans/2026-11-17-u230-iqtaxi-integration.md)。
+
+同日[开发基线复核](../verification/u230/iqtaxi-integration-20261117/baseline-qualification-2052203c-20261123/README.md)再次读回 `2052203c`，使用系统 GNU Radio/IQTAXI 完成 60 秒满速静音双工，确认 RX 无间断和 TX 实际播放计数。那次工作区离线回归为 21/22，简洁 2R2T 保存的 `RF` 设置触发 `Muted` 样例断言，临时副本对照通过。当前 Git 开发检查点保存静音样例，已有本地 RF 流图保留在工作区。
+
+## 2026-11-21：IQTAXI 公共 TX、SoapySDR 和 GNU Radio
+
+`Device::get_tx_stream()` 通过同一控制会话接入 TX。应用提供整包 CS16/CF32，STOP 排空已接收的完整包，成功后可查 FPGA 播放包数、样本数和首末 tick。实板 `2052203c` 在 61.44 MS/s 下通过公共收发三种配对 mask × 三种停止顺序，双通道公共双工最长本轮约 10 秒。主动断供三次均报错并成功重开 TX，RX 继续运行。Soapy TX 在 4 MS/s 下通过三种 mask、两种格式的分段写入及重开。GNU Radio 经 `gr-osmosdr` 送入 4,177,920 样本，与 FPGA 播放回读一致。应用层实测使用 DAC 零源。精确尾包、射频输出和发布长测尚待验证。[实板证据与复测](../verification/u230/iqtaxi-integration-20261117/app-tx-2052203c-20261121/README.md)
 
 ## 2026-11-21 `2052203c` 应用与双工复测
 
 - 同一版 bit 搭配 `D79C47961059634FF56A49B` 驱动和本地 IQTAXI 构建，专用双工 API 在 61.44 MS/s 通过 18 轮 STOP 矩阵、12 轮对侧持续运行时的单侧重开，以及额外 12 轮 TX 同核负载短测。
 - 在真实 RX ring 上故意缺少源端排空确认。5 轮 STOP 超时均保留了原请求和映射，同代次取消后各收回 4 个终态，再成功打开新代次。恢复后的双工和 RX 单侧重开通过两轮。
 - 公共 RX 路径在 4 MS/s 通过 SoapySDR 12 轮、GNU Radio 百万样本和 Gqrx 仪表控制下的 WFM 录音。安装版 `F3A3A7D43F61B058C5FE94F` 对 RX STOP 查询返回 `EINVAL`，应用运行需要匹配的内核模块与用户态库。
-- 公共 TX streamer 和 Soapy TX 待接入。其后需要用两条公共流重新验证双工生命周期。发布长测、精确尾包和多板同步仍待验收。
+- 这批记录在公共 TX 接入前完成；后续公共双工和 Soapy TX 结果见上节。发布长测、精确尾包和多板同步仍待验收。
 
 [实板记录与产物哈希](../verification/u230/iqtaxi-integration-20261117/app-2052203c-20261121/README.md)
 
@@ -27,7 +43,7 @@
 
 专用 `receiveRxUntilStopped` / `transmitTxUntilStopped` 在 `20522037` 上的第一批 18 轮数字回环通过（三种 mask、RX 先停/TX 先停/同时请求、各不复位重开一轮）。第二批 `mask=3` 同时请求用例的重开轮，在发正常 STOP 前等待有效回环前缀超时。随后设备虽可读回 GET_INFO、空闲和静音，但重新打开会话的共同 mask 配置持续返回 `BUSY`，AD9361 重初始化/PN 通过也不能恢复。故 Task 3 尚未放行，不能开放公共 streamer 或插件。[实板记录与复测入口](/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/duplex-open-stop-20522037-6bX01U/README.md)。下文旧镜像记录保留供追溯。
 
-## 当前已具备
+## 历史底层接口与早期验证
 
 - `include/sdr/api/U230ControlDevice.hpp` 及 `src/driver/U230/`：控制/身份、AD9361 初始化、RF 配置、有限 RX/TX 排队 DMA 会话、设备时间、PPS、参考源/DAC/驯服控制。
 - 示例位于 `src/example/u230/`；已有单元测试在 `tests/u230_*_test.cpp`。
@@ -49,7 +65,7 @@
 - Linux ON15/OFF10项CTest通过；原2052201e实板完成初始化PN、独立gain、共享LO、带宽、61.44↔30.72M、设时和tick斜率粗检查。未执行IQ DMA/启用RF发射、PPS长测或Windows构建。
 - [公共API用法](U230_CAPABILITIES.md)、[Task2证据](../verification/u230/iqtaxi-integration-20261117/task2/README.md)。通用streamer/插件仍未交付；旧Task1证据描述的是当时状态。
 
-## Task3当前检查点（2026-11-17，安全门未通过）
+## Task3 历史检查点（2026-11-17，`2052201e` 安全门未通过）
 
 - 新增同会话只读`getStreamCapabilities()`；板上2052201e RX v2/0x3e03、TX v2/0x1f与源码审计一致。
 - RX有源STOP但ring无DMA取消，STOP后可剩下无法填满的在途请求；TX无正常STOP。开放式流/有界停止/任意尾样本/通用streamer保持关闭，Task4/5/6暂停。
@@ -63,12 +79,12 @@
 
 [细化架构设计](superpowers/specs/2026-11-17-u230-stream-stop-burst-sync-design.md)及[本轮证据](../verification/u230/iqtaxi-integration-20261117/stream-contract-design/README.md)。本轮仅文档/源码核对和9次既有仿真执行；未修改RTL/驱动/API或板卡。该设计随后已获用户确认，A1组件进度见本文末尾；原Task3安全门及Task4/5/6暂停状态未改变，真实多板同步未验收。
 
-## 尚未交付
+## 当前尚未交付或验收
 
-- 通用RX/TX streamer及流生命周期/取消/DMA所有权适配。工厂与公共RF/时间/参考控制已完成，不等于应用流已接入。
-- U230 的 SoapySDR、GNU Radio 和 UHD 插件适配；Gqrx 等应用端到端可用性。
-- 开放式连续流、任意长度 burst 的统一尾包语义、完整应用错误/时间元数据接口。
-- 外部 10MHz 硬件、GPS UART UTC/fix、天线口时延/相位校准、规定工况满速长稳和全设计 STA/IO/CDC 签核。
+- 真实 TX DMA 结算超时后的缓冲区所有权和恢复；精确任意长度 burst、插件定时和完整时间元数据。
+- GNU Radio 不停流 LO/采样率切换及运行中 RX 带宽调整。现有旋钮自动应用不等于 DMA 连续运行。
+- 规定工况满速长稳、全设计 STA/I/O/CDC 签核和射频验收；真实双板同步、外部 PPS 实线、外部 10 MHz 和天线口时延/相位校准。
+- UHD、srsRAN、OAI 属于后续范围，不计入现有 GNU Radio/Gqrx 的验收结果。
 
 不能因为插件能编译或已有 M300 分支，就报告 U230 已支持这些应用。不能循环重新 ARM 有限会话并丢弃间隙信息，来模拟无缝连续接收。
 
@@ -123,7 +139,7 @@ RX 包对齐正常停止已完成 FPGA 源端仿真，生产入口仍未接入 C
 
 `20522035` 将 DMA engine 元数据锁存在授予阶段。真实 transport、SG 队列、全局 PIPE 和 radio 定时/复位模型已通过，旧网表的 READY/reset 到 metadata CE/D 路径已消除。首轮还剩 125 MHz reset → H2C pending 路径，后优化 STA 裕量约零；导出前 live XPR 变化，首轮未生成 bit。当前另用冻结工程/IP 输入复跑，不代表实板或稳定重复构建通过。新增真实 SG 停机试验确认 8 KiB 请求中前 4 KiB 已写入但仍无正常完成，旧 CANCEL 返回 actual=0，不能保护最后一帧的交付语义。[证据](/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/userclk2-engine-metadata-lcOesv/README.md)
 
-## 2026-11-20：当前板上 GUI 20522027 的 IQTAXI 预检
+## 2026-11-20：GUI 20522027 的历史 IQTAXI 预检
 
 当前 IQTAXI 源码全新构建，显式使用该构建的库，16/16 CTest 通过。当前板卡保持用户下载的 GUI bit 与原 1024-DW 驱动；通过实际 libv3pcie 对 FPGA ID 0 做 640 次 BAR 只读检查，strace 确认包括打开时能力检查共 641 个只读 ioctl，无新增 AER。端点仍无 IOMMU group，实板脚本在 DMA 前拒绝执行：尚未读运行时 BUILD_ID、初始化 AD9361 或跑 IQ。已保存同一 bit、库哈希与分阶段命令。[预检证据与复测入口](/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/verification/u230/evidence/P3/gui-20522027-iqtaxi-preflight-yiuv5S/README.md)。
 

@@ -55,5 +55,26 @@ public:
 inline U230DeviceCapabilities* queryU230Capabilities(Device& device) noexcept {
     return dynamic_cast<U230DeviceCapabilities*>(&device);
 }
+
+// Separate optional capability so existing Device and U230DeviceCapabilities
+// vtables are unchanged. Returns the applied signed hardware gain in dB.
+class API_EXPORT U230RxGainControl {
+public:
+    virtual ~U230RxGainControl() = default;
+    virtual int32_t setRxGain(size_t channel, int32_t gain_db) = 0;
+};
+inline U230RxGainControl* queryU230RxGainControl(Device& device) noexcept {
+    return dynamic_cast<U230RxGainControl*>(&device);
+}
+
+class API_EXPORT U230TxAttenuationControl {
+public:
+    virtual ~U230TxAttenuationControl() = default;
+    // Applied hardware attenuation in milli-dB, with 250 milli-dB steps.
+    virtual uint32_t setTxAttenuation(size_t channel, uint32_t attenuation_mdB) = 0;
+};
+inline U230TxAttenuationControl* queryU230TxAttenuationControl(Device& device) noexcept {
+    return dynamic_cast<U230TxAttenuationControl*>(&device);
+}
 }} // namespace sdr::api
 #endif

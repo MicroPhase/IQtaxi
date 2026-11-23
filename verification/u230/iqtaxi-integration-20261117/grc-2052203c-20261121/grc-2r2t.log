@@ -1,0 +1,2 @@
+U230 TX playback verified: packets=4096 samples_per_channel=2088960 first=218992282044 last=218994371003
+PASS_GRC_2R2T rx_samples_per_channel=2088960 tx_samples_per_channel=2088960

@@ -1,6 +1,6 @@
 # U230 公共 RF、设备时间与参考能力
 
-更新：2026-11-17，集成 Task2。此层不提供通用 streamer/插件；不修改 Device/DataStream 旧虚表，也不改 FPGA、驱动或 IQ 线上协议。
+更新：2026-11-23。此页描述可选 RF、时间、参考及流能力查询接口。公共 RX/TX 流使用 [Device 指南](U230_DEVICE.md)；匹配的 bit/驱动和已测范围见[当前状态](U230_STATUS.md)。
 
 ## 查询与所有权
 
@@ -31,20 +31,20 @@ rf.tx_attenuation_mdB = {{89750,89750}};
 rf = caps->configureRf(rf); // 返回实际 no-OS/寄存器读回的应用配置
 ```
 
-- 初始化后的增益是实际 no-OS 初始化结果，不承诺等于结构体默认值20。本轮实板初始读到71/71，显式配置后为20/25。
+- 初始化后的增益是实际 no-OS 初始化结果，不承诺等于结构体默认值20。Task2 实板曾读到71/71，显式配置后为20/25。
 - 标称 envelope：整数采样率2083334..61440000 Hz（当前 FIR bypass）；RX LO 70 MHz..6 GHz、TX LO 47 MHz..6 GHz，no-OS接口2 Hz量化；带宽200 kHz..56 MHz。不是全范围 RF 性能或所有速率实板签核。
 - RX gain全局包络−3..77 dB，实际可用范围还随LO变化，由no-OS检查。TX attenuation为0..89750 mdB、250 mdB步进。
 - `tx_enabled=false`控制DAC zero，允许预先编程衰减且不隐式切换DMA；默认和故障恢复静音使用89750 mdB。设置`tx_enabled=true`才选择DMA，调用方须明确管理发射安全。本轮板测未启用它。
-- 修改前必须两个方向空闲、队列排空、错误清理、无armed下一PPS校时；除本会话active标志，还检查FPGA遗留状态/待处理包/错误。热调谐明确拒绝。
-- 普通setter复用现有phy；不会每次重新初始化。率改变执行no-OS数字接口retune、恢复目标clock chain，再检查两方向率、PLL/接口状态和应用结果。
+- `configureRf()` 全量配置要求两个方向空闲、队列排空、错误清理、无 armed 下一 PPS；也检查 FPGA 遗留 busy/pending/错误。不能把它当作不停流 LO、采样率或带宽接口。
+- 普通 setter 复用现有 PHY；初始化执行数字接口校验。当前 FIR bypass 采样率切换复用初始化选出的 LVDS 延时，核对延时寄存器及实际 RX/TX 采样率；不代表已验证所有采样率和温度下的信号裕量。
 - getter从当前phy/寄存器读取，不用统一后端缓存冒充硬件状态。带宽是no-OS已应用校准值的报告，不是模拟带宽测量；PLL lock、数字校准也不是天线口/空口性能验收。
 - 配置或读回失败会令RF控制器不再ready，时间换算失效，并**尽力**选择DAC zero/最大衰减；总线失效时静音也可能失败，日志会报告RF_MUTE_FAILED，不能假定安全或自动继续。需要检查硬件，并显式初始化恢复，不能返回旧缓存假成功。
 
 ### 兼容旧 Device RF 方法
 
-`getSampleRate/setSampleRate`、两方向频率和每路gain/attenuation已接入上述配置路径；需先通过可选接口显式initializeRf。通道为0/1，越界在改硬件前拒绝。
+`getSampleRate/setSampleRate` 与两方向频率复用上述全量配置路径。每路增益/衰减的 setter 走独立控制路径。需先通过可选接口显式 `initializeRf()`。通道为 0/1，越界在改硬件前拒绝。
 
-旧`Device::get_rx_gain`为uint32，负增益会抛range_error；旧TX attenuation以**整数dB**传入/返回，分数dB读回（含默认89.75）抛range_error，不能静默截断。完整有符号gain、0.25 dB attenuation、带宽/端口控制使用可选RF配置接口。RX/TX共享LO，不假装能独立调两个物理通道。
+旧`Device::get_rx_gain`为uint32，负增益会抛range_error；旧TX attenuation以**整数dB**传入/返回，分数dB读回（含默认89.75）抛range_error，不能静默截断。`queryU230RxGainControl()` 与 `queryU230TxAttenuationControl()` 提供逐通道的有符号 dB 和 milli-dB 控制，普通级别更新无须为此重开 DMA。带宽/端口控制仍用全量 RF 配置。每个方向的 LO 由该方向两路共用，RX、TX LO 可分别设置。
 
 ## 时间上下文、代次与单位
 
@@ -93,19 +93,23 @@ auto last = caps->getTimeLastPps(); // 所选source尚无事件时明确抛错
 
 [Task2证据](../verification/u230/iqtaxi-integration-20261117/task2/README.md)：Linux ON15/OFF10项CTest；真实factory/control/controller加外部PCIe/no-OS边界fake覆盖错误/互锁/代次。实板使用原2052201e，完成初始化PN、独立增益、共享LO、带宽设置、61.44↔30.72 MSPS及时间重新设定；30.72M tick斜率做粗核验，不当作晶振精度/PPS驯服验收。
 
-未重复GPS长采样/驯服测试，沿用此前归档证据；未测实际RF发射、空口、其他全部频率/速率、Windows或插件。Task3当前检查点见下节；安全停止门槛尚未通过，不能发布通用streamer/SoapySDR/GNU Radio支持。未自动安装系统库或提交代码。
+Task2 当时未重复 GPS 长采样，也未测实际 RF 发射、全频段/全采样率、Windows 或插件。后续在 `2052203c` 上的实板和应用范围见[当前状态](U230_STATUS.md)，不是 Task2 的验收结果。
 
-## Task3：流能力查询与明确关闭项
+## 流能力查询
 
 ```cpp
 auto stream = caps->getStreamCapabilities(); // 只读；不初始化RF、不分配/启动IQ DMA
 // finite_* / timed_* 是专用 U230ControlDevice 有限API的CSR前提，不是Device通用streamer。
-if (!stream.generic_streamers || !stream.bounded_stop) {
-    // 当前为false：不要启动Soapy/GNU Radio开放式流或尝试模拟stop。
-}
+const bool rx_csr_candidate = stream.finite_rx && (stream.rx_features & 0x4000);
+const bool tx_csr_candidate = stream.tx_source_stop;
+// 只作 CSR 诊断；公共流构造和启动还要求匹配的主机库与驱动 ABI。
 ```
 
-当前2052201e：RX v2/0x3e03、TX v2/0x1f，有限/定时双向和paired_mask2为true；RX源unbounded/STOP为true，TX正常源STOP为false。`dma_cancel`、`bounded_stop`、`continuous_rx/tx`、`arbitrary_tail`、`generic_streamers`全部false。未知CSR版本不猜兼容；缺bank只接受BAD_ADDRESS，AXI/传输/协议错误上抛。查询不代表当前idle、RF已初始化或ring可分配；故障后仍可只读诊断，不能凭能力重新启动。新增可选接口需使用同次构建的头文件和库；旧Device/DataStream头及虚表未改。
+`2052203c` 与匹配驱动/库已有包对齐连续双工和有界 STOP 的实板证据。兼容字段 `generic_streamers`、`bounded_stop`、`continuous_rx/tx`、`dma_cancel` 在当前解码器仍保守返回 `false`；不能单凭它们否定已验收的分方向公共接口，也不能根据 CSR 位断言主机 ABI 已匹配。用 `get_rx_stream()`、`get_tx_stream()` 构造对应方向并处理构造或启动错误。`arbitrary_tail` 未开放，真实 TX DMA 结算超时仍待验收。未知 CSR 版本不猜兼容；缺 bank 只接受 BAD_ADDRESS，AXI/传输/协议错误上抛。查询不代表当前 idle、RF 已初始化或 ring 可分配；故障后不能仅凭能力位重新启动。可选接口需匹配头文件和运行库。
+
+### Task3 历史对照（`2052201e`）
+
+旧组合 RX v2/0x3e03、TX v2/0x1f，有限/定时双向和 paired_mask2 为 true；RX 源 unbounded/STOP 为 true，TX 正常源 STOP 为 false。`dma_cancel`、`bounded_stop`、`continuous_rx/tx`、`arbitrary_tail`、`generic_streamers` 均为 false。这些值不可套用到后继位流。
 
 RF写前现在检查CSR v1和v2的遗留busy/pending/队列/错误；未知非零stream ABI拒绝变更，不再只保护v1。有限调用timeout锁存IQ故障并隔离两方向；callback必须自行及时返回，不提供强制停止/取消。析构/重开不能证明DMA恢复。
 

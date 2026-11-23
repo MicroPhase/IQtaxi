@@ -1,0 +1,22 @@
+Internal ctest changing into directory: /tmp/iqtaxi-gr-native.cKOWDQ
+Test project /tmp/iqtaxi-gr-native.cKOWDQ
+    Start  4: u230_rx_streamer
+1/8 Test  #4: u230_rx_streamer .................   Passed    0.05 sec
+    Start  5: u230_tx_streamer
+2/8 Test  #5: u230_tx_streamer .................   Passed    0.27 sec
+    Start  8: u230_tx_queued_pump
+3/8 Test  #8: u230_tx_queued_pump ..............   Passed    0.07 sec
+    Start  9: u230_rx_queued_pump
+4/8 Test  #9: u230_rx_queued_pump ..............   Passed    0.00 sec
+    Start 10: u230_stream_lifecycle
+5/8 Test #10: u230_stream_lifecycle ............   Passed    0.00 sec
+    Start 13: u230_device_factory
+6/8 Test #13: u230_device_factory ..............   Passed    0.00 sec
+    Start 14: u230_device_capabilities
+7/8 Test #14: u230_device_capabilities .........   Passed    0.87 sec
+    Start 20: u230_grc_examples
+8/8 Test #20: u230_grc_examples ................   Passed    4.79 sec
+
+100% tests passed, 0 tests failed out of 8
+
+Total Test time (real) =   6.06 sec

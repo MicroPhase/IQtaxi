@@ -36,6 +36,7 @@ public:
 
 private:
     std::weak_ptr<api::rx_streamer> _rx_stream;
+    std::weak_ptr<api::tx_streamer> _tx_stream;
     const int _fpga_id;
     const std::string _address;
 };

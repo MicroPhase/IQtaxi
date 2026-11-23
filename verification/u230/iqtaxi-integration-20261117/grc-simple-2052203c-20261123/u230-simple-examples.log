@@ -1,0 +1,125 @@
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_1r1t.grc
+>>> Generating: /tmp/tmp13zwki0h/u230_gui_1r1t.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_2r2t.grc
+>>> Generating: /tmp/tmp13zwki0h/u230_gui_2r2t.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_duplex.grc
+>>> Generating: /tmp/tmp13zwki0h/u230_duplex.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_2r2t_simple.grc
+>>> Generating: /tmp/tmp13zwki0h/u230_gui_2r2t_simple.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/e100_test.grc
+>>> Generating: /tmp/tmp13zwki0h/e100_test.py

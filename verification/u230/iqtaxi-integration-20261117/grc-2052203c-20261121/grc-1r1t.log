@@ -1,0 +1,4 @@
+U230 TX playback verified: packets=2048 samples_per_channel=2088960 first=218485090473 last=218487179432
+PASS_GRC_DUPLEX round=1 rx_samples=2088960 tx_samples=2088960
+U230 TX playback verified: packets=2048 samples_per_channel=2088960 first=218559033862 last=218561122821
+PASS_GRC_DUPLEX round=2 rx_samples=2088960 tx_samples=2088960

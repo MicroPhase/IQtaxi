@@ -85,6 +85,9 @@ public:
     // configure requires idle healthy IQ, drained queues and no armed PPS load.
     U230RfConfiguration getRfConfiguration();
     U230RfConfiguration configureRf(const U230RfConfiguration&);
+    // Single-channel manual gain update; does not restart a healthy IQ stream.
+    int32_t setRxGain(size_t channel, int32_t gain_db);
+    uint32_t setTxAttenuation(size_t channel, uint32_t attenuation_mdB);
     // Select DAC zero and maximum attenuation after both stream calls return.
     void muteRfTx();
     // Bounded RX0 only, AD9361 remains 2R2T. Returns complete IQTAXI wire packets.
@@ -132,6 +135,14 @@ public:
                                              const std::function<bool()>& should_stop,
                                              std::chrono::milliseconds stop_timeout,
                                              const U230TxPayloadProducer& produce);
+    // Submit every complete packet returned by source, including a short final
+    // DMA batch, then verify playback through EOB. Closing before launch still
+    // plays the queued packets at their scheduled ticks. Empty input starts no
+    // playback. The settlement timeout runs from the first false source return
+    // and includes any remaining scheduled lead time.
+    U230TxStreamReport transmitTxUntilDrained(const U230TxStreamOptions& options,
+                                             std::chrono::milliseconds settle_timeout,
+                                             const U230TxPacketSource& source);
     // Device-time ABI 1 required (older bitstreams reject explicitly).
     // Snapshot is legal during streaming; mutations require both directions
     // stopped, drained and flushed. Selection defaults to Disabled after reset.

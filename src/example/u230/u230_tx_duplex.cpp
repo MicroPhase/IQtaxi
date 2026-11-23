@@ -54,6 +54,7 @@ int main(int argc,char** argv) {
     try {
         bool run=false, initialize=true, duplex=true, queued=true, timed_rx=false;
         bool rx_stop_isolation=false, tx_stop=false, tx_fault_recovery=false, peer_reopen=false;
+        bool tx_drain=false;
         std::string duplex_stop;
         uint32_t queue_depth=8,packets_per_dma=256,producer_stall_us=0,stall_after_packets=4096;
         uint32_t count=4096,mask=3;
@@ -63,6 +64,7 @@ int main(int argc,char** argv) {
                 std::cout<<"u230_tx_duplex --run [--mask 1|2|3] [--tx-only] [--skip-init] [--packets N] [--sync-tx] [--timed-rx]\n"
                     "  --rx-stop-isolation: stop and reopen RX during one finite TX; requires --packets N >= 16384.\n"
                     "  --tx-stop: empty, future and running packet STOP with continuous loopback RX.\n"
+                    "  --tx-drain: verify exact packet playback including the final short DMA batch.\n"
                     "  --duplex-stop rx-first|tx-first|both: verify two open-ended directions and reopen.\n"
                     "  --tx-fault-recovery: inject ordered TX starvation before the dual STOP test.\n"
                     "  --peer-reopen: in rx-first or tx-first, reopen the stopped direction while its peer stays active.\n"
@@ -76,6 +78,7 @@ int main(int argc,char** argv) {
             else if(arg=="--timed-rx")timed_rx=true;
             else if(arg=="--rx-stop-isolation")rx_stop_isolation=true;
             else if(arg=="--tx-stop")tx_stop=true;
+            else if(arg=="--tx-drain")tx_drain=true;
             else if(arg=="--tx-fault-recovery")tx_fault_recovery=true;
             else if(arg=="--peer-reopen")peer_reopen=true;
             else if(arg=="--duplex-stop" && i+1<argc) {
@@ -104,7 +107,10 @@ int main(int argc,char** argv) {
             throw std::invalid_argument("--tx-fault-recovery requires --duplex-stop and at least 32 packets per DMA");
         if(peer_reopen && (tx_fault_recovery || (duplex_stop!="rx-first" && duplex_stop!="tx-first")))
             throw std::invalid_argument("--peer-reopen requires --duplex-stop rx-first or tx-first, without fault injection");
-        timed_rx=timed_rx || rx_stop_isolation || tx_stop;
+        if (tx_drain && (!duplex || !queued || rx_stop_isolation || tx_stop ||
+                         !duplex_stop.empty() || producer_stall_us))
+            throw std::invalid_argument("--tx-drain requires queued duplex without conflicting modes");
+        timed_rx=timed_rx || rx_stop_isolation || tx_stop || tx_drain;
         if(timed_rx && !duplex)throw std::invalid_argument("--timed-rx requires duplex mode");
         sdr::api::U230ControlDevice device;
         if (tx_stop && !(device.readAxi32(0x44a20104)&0x40)) {
@@ -172,7 +178,7 @@ int main(int argc,char** argv) {
         rx.channel_mask=mask;rx.packet_count=rx_stop_isolation ? 0 : count+60000;
         sdr::api::U230TxStreamOptions tx;
         tx.use_queued_dma=queued;tx.queue_depth=queue_depth;tx.packets_per_dma=packets_per_dma;
-        tx.packet_count=tx_stop ? 0 : count;tx.channel_mask=mask;
+        tx.packet_count=(tx_stop || tx_drain) ? 0 : count;tx.channel_mask=mask;
         if (tx_stop) {
             const auto stop_timeout=std::chrono::seconds(2);
             const auto empty=device.transmitTxUntilStopped(tx,[]{return true;},stop_timeout,
@@ -514,6 +520,13 @@ int main(int argc,char** argv) {
                         stop=first>=count*packet_ticks;
                         producer(out,bytes,first);
                     });
+            } else if (tx_drain) {
+                tx_report=device.transmitTxUntilDrained(tx,std::chrono::seconds(2),
+                    [&](uint8_t* out,size_t bytes,uint64_t first) {
+                        if (first>=uint64_t(count)*packet_ticks) return false;
+                        producer(out,bytes,first);
+                        return true;
+                    });
             } else tx_report=device.transmitTxStream(tx,producer);
         } catch(...) { tx_error=std::current_exception(); }
         if(reader.joinable())reader.join();
@@ -542,6 +555,19 @@ int main(int argc,char** argv) {
                 throw std::runtime_error("running TX STOP failed packet accounting or RX isolation");
             std::cout<<"PASS_TX_STOP_RUNNING mask="<<mask<<" accepted_packets="<<tx_report.packets
                      <<" samples="<<tx_report.samples_per_channel<<" rx_packets="<<rx_report.packets
+                     <<" zero_tail_ticks="<<rx_report.last_tick-last_rx_data_tick<<'\n';
+        }
+        if (tx_drain) {
+            const auto preload=std::min(count,std::min(32u,tx.packets_per_dma));
+            const auto expected_dma=2+(uint64_t(count-preload)+tx.packets_per_dma-1)/tx.packets_per_dma;
+            if (!ended || first_code!=1 || tx_report.packets!=count || tx_report.bytes!=uint64_t(count)*4096 ||
+                tx_report.dma_count!=expected_dma || tx_report.first_tick!=tx.first_tick ||
+                tx_report.last_tick!=tx.first_tick+uint64_t(count)*packet_ticks-1 ||
+                last_rx_data_tick-tx_report.last_tick!=first_rx_data_tick-tx_report.first_tick ||
+                rx_report.packets!=rx.packet_count || rx_report.last_tick<=last_rx_data_tick)
+                throw std::runtime_error("drained TX lost packets, timing, or RX isolation");
+            std::cout<<"PASS_TX_PACKET_DRAIN mask="<<mask<<" packets="<<tx_report.packets
+                     <<" dma="<<tx_report.dma_count<<" checked="<<checked
                      <<" zero_tail_ticks="<<rx_report.last_tick-last_rx_data_tick<<'\n';
         }
         auto seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();

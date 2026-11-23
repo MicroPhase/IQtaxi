@@ -1,0 +1,2 @@
+U230 TX playback verified: packets=4096 samples_per_channel=4177920 first=214494765867 last=214498943786
+PASS_GNURADIO_TX samples=4177920 rate=4000000

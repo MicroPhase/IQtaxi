@@ -1,6 +1,6 @@
 # U230 IQTAXI 统一设备入口
 
-更新：2026-11-20。统一设备入口已支持连续 RX 和 SoapySDR 接收。接入方式及实板范围见 [U230 SoapySDR 接收](U230_SOAPYSDR.md)。原有 U230ControlDevice 专用 API 和示例继续可用。
+更新：2026-11-23。统一设备入口支持公共连续 RX/TX。应用接入见 [GNU Radio 原生块](U230_GNURADIO.md)与 [SoapySDR/Gqrx](U230_SOAPYSDR.md)。原有 `U230ControlDevice` 专用 API 和示例继续可用。
 
 ## 打开设备
 
@@ -23,7 +23,14 @@ int main()
 - 一个对象持有一个U230ControlDevice，不先探测再重复打开，不初始化AD9361、不改变PPS/时间/参考设置，也不提交IQ DMA。
 - 同ID不同别名/不同前导零地址共用现有ID级独占锁。忙时抛出错误，不覆盖对方会话。
 
-当前profile给出product=`U230`、transport=`pcie`、frontend=`AD9361`及no-OS标称RF范围（非全范围实板签核）。公共RF方法需要通过可选接口显式初始化；公共时间/参考source/status/token与真实RF配置用法见[能力接口说明](U230_CAPABILITIES.md)。RX streamer 通过 `get_rx_stream()` 获取，RX mask 由 streamer 配置。公共 TX streamer、Device `set_channel_enable()` 和 DMA mode 选择仍待接入。
+当前profile给出product=`U230`、transport=`pcie`、frontend=`AD9361`及no-OS标称RF范围（非全范围实板签核）。公共RF方法需要通过可选接口显式初始化；公共时间/参考source/status/token与真实RF配置用法见[能力接口说明](U230_CAPABILITIES.md)。Device `set_channel_enable()` 和 DMA mode 选择仍不支持。
+
+## 公共连续收发
+
+- 同一个 `Device` 通过 `get_rx_stream()`、`get_tx_stream()` 各取一个方向的流，共用设备租约。停流时配置物理通道 mask `1`、`2` 或 `3`；双工必须同 mask、同采样率。使用匹配的 bit、模块和用户库，由运行时能力/ABI 决定能否启动。
+- RX 支持按应用请求拆拼，首样本 tick 属于实际返回的数据。CS16 保留 12 位 ADC 符号扩展，CF32 的 I/Q 分量除以 2048。时间基准和代次见[能力说明](U230_CAPABILITIES.md)。
+- 公共 TX 接收按通道分开的 CS16/CF32 缓冲区，每次提交整包。`get_max_num_samps()` 返回每通道包大小：单路 1020、双路 510。处理短写，从返回的样本偏移继续；`queryU230TxStreamer()` 提供 `send_for()`、通道设置和 `playback_report()`。写入返回的是主机接收数量，正常 STOP 后的报告才用于核对 FPGA 播放样本数和首末 tick。
+- 不接收任意尾包，不通过补零或截断伪造精确突发。真实 RX DMA 结算超时后的同代次取消已实测；TX 断供恢复有证据，但真实 TX DMA 结算超时仍待验收。不把超时当作完成或缓冲区可用。
 
 ## 指定ID探测（内部插件辅助接口）
 
@@ -58,10 +65,10 @@ ctest --test-dir build/u230-task2 --output-on-failure
 
 `ENABLE_U230_PCIE=OFF`时仍识别两个工厂名称，但明确报告not enabled，不依赖libv3pcie。Linux ON/OFF完整构建均已测试；本轮没有Windows交叉工具链，Windows只检查源选择/编译守卫，未声称Windows构建通过。
 
-## 本轮证据与下一步
+## 验证记录
 
 [Task1记录](../verification/u230/iqtaxi-integration-20261117/task1/README.md)：启用14项、禁用10项CTest；本机板上2052201e的GET_INFO只读工厂验证、重复独占/释放与前后安全状态检查通过。没有RF初始化、IQ DMA或bit下载。
 
 [Task2记录](../verification/u230/iqtaxi-integration-20261117/task2/README.md)：启用15项、禁用10项CTest，公共时间/参考和RF配置已接入；实板完成不启动IQ DMA/不选择RF发射DMA源的控制测试和前后静音检查。
 
-Task3已完成[能力审计](../verification/u230/iqtaxi-integration-20261117/task3/capability-audit.md)，但RX STOP不能取消DMA、TX无正常STOP；完整公共流生命周期未通过，Task4/5/6暂停。现可通过可选能力接口的`getStreamCapabilities()`只读查询，详见[公共能力](U230_CAPABILITIES.md)。新构建目录为`build/u230-task3` / `build/u230-task3-disabled`，ON16/OFF11项CTest；既有Task1/2构建不替换。现在不能将U230作为已支持的SoapySDR/GNU Radio/UHD设备交付给用户。
+`2052201e` 的[旧能力审计](../verification/u230/iqtaxi-integration-20261117/task3/capability-audit.md)仅用于追溯当时的 STOP 缺口。`2052203c` 的[公共双工与复测代码](../verification/u230/iqtaxi-integration-20261117/app-tx-2052203c-20261121/README.md)和[真实 RX 超时证据](../verification/u230/iqtaxi-integration-20261117/app-2052203c-20261121/README.md)是后继记录。GNU Radio 和 Soapy 的已测范围见[总状态](U230_STATUS.md)，不包含 UHD 或发布级长测。

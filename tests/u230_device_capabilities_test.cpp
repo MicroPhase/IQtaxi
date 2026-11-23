@@ -1,3 +1,4 @@
+#include "sdr/api/U230TxStreamer.hpp"
 #include "sdr/api/DeviceCapabilities.hpp"
 #include "sdr/api/U230ControlDevice.hpp"
 #include "src/driver/U230/u230_control_protocol.hpp"
@@ -120,6 +121,18 @@ int main(){try{
     regs[0x44a20004] &= ~0x4000;
 #endif
     fails([&]{d->get_tx_stream();},"blocked generic TX streamer created");
+#ifdef IQTAXI_TEST_U230_CANCEL
+    regs[0x44a20104] |= 0x60;
+    const auto tx = d->get_tx_stream();
+    const auto tx_caps = queryU230TxStreamer(*tx);
+    check(tx_caps && tx == d->get_tx_stream() && opens == 1,
+          "common TX streamer did not use the shared device session");
+    tx_caps->set_channel_mask(2);
+    check(tx->get_num_channels() == 1 && tx->get_max_num_samps() == 1020,
+          "second physical TX channel was not compacted");
+    fails([&]{tx->set_stream_tx_start();},"uninitialized TX streamer armed the device");
+    regs[0x44a20104] &= ~0x60;
+#endif
 
     auto x=c->getTimeContext();check(x.snapshot.tick==0x9fffffff0ULL&&x.snapshot.last_pps_tick==last,"torn 64-bit time");
     check(!x.rate_valid&&x.sample_rate_hz==0,"uninitialized time rate advertised");
@@ -175,6 +188,9 @@ int main(){try{
     c->setTimeNow(0);check(c->getTimeContext().rate_valid,"explicit re-time not recorded");
     auto old=c->armTimeNextPps(1000);c->cancelTimeNextPps();
     d->setSampleRate(30720000);context=c->getTimeContext();
+    check(noos_boundary::digital_sweeps==1,"sample-rate setter repeated the initialization LVDS sweep");
+    check(regs[0x80000000+REG_RX_CLOCK_DATA_DELAY]==report.rx_delay &&
+          regs[0x80000000+REG_TX_CLOCK_DATA_DELAY]==report.tx_delay,"rate change altered calibrated LVDS delays");
     check(context.sample_rate_hz==30720000&&!context.rate_valid,"new rate interpreted old epoch");
     check(context.configuration_generation>old.configuration_generation,"rate did not advance configuration generation");
     fails([&]{c->waitTimeApplied(old,std::chrono::milliseconds(0));},"old-rate plan accepted");
@@ -187,8 +203,49 @@ int main(){try{
     auto g=context.configuration_generation;
     c->setTimeNow(0);d->set_rx_freq(2300000000ULL,1);check(d->get_rx_freq(0)==2300000000ULL,"RX LO not shared");
     d->set_tx_freq(2500000000ULL,0);check(d->get_tx_freq(1)==2500000000ULL,"TX LO not shared");
+    d->setSampleRate(2083334);
+    check(d->getSampleRate()==2083333 && c->getTimeContext().sample_rate_hz==2083333,
+          "minimum-rate readback not returned to callers");
+    check(c->configureRf(c->getRfConfiguration()).sample_rate_hz==2083333,
+          "minimum-rate readback could not be used in a subsequent RF update");
+    d->setSampleRate(30720000);
     check(noos_boundary::initializations==1,"setter reinitialized AD9361");
+    const auto before_gain=c->getTimeContext();
+    const auto gain_writes=noos_boundary::writes;
     d->set_rx_gain(30,1);check(d->get_rx_gain(1)==30&&d->get_rx_gain(0)==20,"gain not per-channel");
+    check(noos_boundary::writes==gain_writes+1,"RX gain rewrote unrelated RF settings");
+    const auto after_gain=c->getTimeContext();
+    check(after_gain.configuration_generation==before_gain.configuration_generation &&
+          after_gain.rate_valid==before_gain.rate_valid,"RX gain disturbed time configuration");
+    fails<std::invalid_argument>([&]{d->set_rx_gain(72,1);},"invalid gain for the current LO accepted");
+    check(noos_boundary::writes==gain_writes+1,"invalid RX gain reached no-OS setter");
+    noos_boundary::wrong_get="rx_gain";
+    fails([&]{d->set_rx_gain(31,1);},"mismatched gain readback reported success");
+    noos_boundary::wrong_get.clear();
+    check(d->get_rx_gain(1)==31 && d->get_rx_gain(0)==20,"gain failure returned stale state or touched peer RX");
+    check(c->getTimeContext().configuration_generation==before_gain.configuration_generation,
+          "RX gain failure changed the time configuration");
+    auto* tx_attenuation = queryU230TxAttenuationControl(*d);
+    check(tx_attenuation, "missing per-channel TX attenuation control");
+    const auto attenuation_before = c->getRfConfiguration();
+    const auto attenuation_writes = noos_boundary::writes;
+    const auto dac_source_before = regs[0x44a04418];
+    check(tx_attenuation->setTxAttenuation(1, 60250) == 60250,
+          "TX attenuation did not return the hardware value");
+    const auto attenuation_after = c->getRfConfiguration();
+    check(attenuation_after.tx_attenuation_mdB[1] == 60250 &&
+          attenuation_after.tx_attenuation_mdB[0] == attenuation_before.tx_attenuation_mdB[0] &&
+          attenuation_after.rx_gain_db == attenuation_before.rx_gain_db &&
+          regs[0x44a04418] == dac_source_before && noos_boundary::writes == attenuation_writes + 1,
+          "TX attenuation changed an unrelated hardware setting");
+    fails<std::invalid_argument>([&]{tx_attenuation->setTxAttenuation(1, 60001);},
+                                 "invalid TX attenuation step accepted");
+    check(noos_boundary::writes == attenuation_writes + 1, "invalid attenuation reached no-OS setter");
+    noos_boundary::wrong_get = "tx_atten";
+    fails([&]{tx_attenuation->setTxAttenuation(1, 60000);}, "bad TX attenuation readback accepted");
+    noos_boundary::wrong_get.clear();
+    check(c->getTimeContext().configuration_generation == before_gain.configuration_generation,
+          "attenuation changed the time configuration");
     auto signed_rf=c->getRfConfiguration();signed_rf.rx_gain_db[0]=-3;
     signed_rf.tx_attenuation_mdB[1]=60000; // Programming attenuation must NOT enable DMA.
     auto applied_rf=c->configureRf(signed_rf);
@@ -253,6 +310,12 @@ int main(){try{
     noos_boundary::wrong_get.clear();
     check(!c->getTimeContext().rate_valid,"failed RF getter retained valid time");
     fails([&]{c->getRfConfiguration();},"failed RF getter retained ready controller");
+    c->initializeRf(init);c->setTimeNow(0);
+    regs[0x80000000+REG_TX_CLOCK_DATA_DELAY]^=1;
+    const auto sweeps=noos_boundary::digital_sweeps;
+    fails([&]{d->setSampleRate(30720000);},"changed LVDS delay accepted");
+    check(noos_boundary::digital_sweeps==sweeps && regs[0x44a04418]==3 &&
+          !c->getTimeContext().rate_valid,"LVDS delay mismatch did not fail closed");
     check(noos_boundary::missing_context==0,"fault-path mute lost no-OS context");
     check(opens==1,"capability opened another device");
     std::cout<<"PASS U230 public capability, coherent ticks, no PPS, armed interlocks, timeout/cancel and source contract\n";

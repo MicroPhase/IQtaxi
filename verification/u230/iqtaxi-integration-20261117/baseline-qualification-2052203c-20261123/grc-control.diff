@@ -1,0 +1,11 @@
+--- src/gnuradio/u230_gui_2r2t_simple.grc	2026-11-23 15:32:54.116802341 +0800
++++ /tmp/u230-baseline-qualification-GxpCZG/control-copy/src/gnuradio/u230_gui_2r2t_simple.grc	2026-11-23 15:57:35.115192298 +0800
+@@ -334,7 +334,7 @@
+     samples_per_packet: '1024'
+     start_delay_ms: '0'
+     timed: 'False'
+-    tx_mode: rf
++    tx_mode: muted
+   states:
+     bus_sink: false
+     bus_source: false

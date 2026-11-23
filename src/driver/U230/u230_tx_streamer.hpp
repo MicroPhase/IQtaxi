@@ -1,0 +1,59 @@
+#pragma once
+
+#include "sdr/api/U230TxStreamer.hpp"
+#include <array>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace sdr { namespace driver {
+
+class u230_tx_streamer final : public api::tx_streamer, public api::U230TxStreamer {
+public:
+    using Run = std::function<api::U230TxStreamReport(
+        const api::U230TxStreamOptions&, const api::U230TxPacketSource&)>;
+
+    // Buffer approximately 34 ms of upstream scheduling jitter at 2T/61.44 MS/s.
+    u230_tx_streamer(Run run, std::function<uint32_t()> rate, bool mask2,
+                     size_t capacity = 4096, size_t prefill = 2048);
+    ~u230_tx_streamer() override;
+    void set_channel_mask(uint8_t mask) override;
+    api::U230TxStreamReport playback_report() const override;
+    size_t get_num_channels() const override;
+    size_t get_max_num_samps() const override;
+    void set_tx_source(uint32_t source) override;
+    size_t send(const buffs_type&, size_t, uint64_t&, uint32_t) override;
+    size_t send_with_metadata(const buffs_type&, size_t, uint64_t&, uint32_t,
+                              const api::tx_packet_metadata&) override;
+    size_t send_nonblocking(const buffs_type&, size_t, uint64_t&, uint32_t) override;
+    size_t send_for(const buffs_type&, size_t, uint32_t, std::chrono::microseconds) override;
+    void dds_ctrl(uint32_t) override;
+    void set_stream_tx_start() override;
+    void set_stream_tx_stop() override;
+
+private:
+    size_t enqueue(const buffs_type&, size_t, uint32_t, std::optional<std::chrono::microseconds> timeout);
+    void run(const api::U230TxStreamOptions&);
+    bool pull(uint8_t*, size_t);
+    size_t channels() const { return _mask == 3 ? 2 : 1; }
+
+    Run _run;
+    std::function<uint32_t()> _get_rate;
+    const bool _mask2;
+    const size_t _prefill;
+    std::vector<std::array<uint8_t, 4080>> _queue;
+    std::mutex _lifecycle;
+    mutable std::mutex _mutex;
+    std::condition_variable _changed;
+    std::thread _worker;
+    uint8_t _mask = 3;
+    size_t _head = 0, _size = 0;
+    uint64_t _generation = 0, _accepted = 0;
+    bool _closed = true;
+    std::optional<api::U230TxStreamReport> _report;
+    std::exception_ptr _error;
+};
+
+}} // namespace sdr::driver

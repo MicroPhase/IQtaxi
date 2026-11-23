@@ -78,7 +78,70 @@ static void buffered_tx_submits_before_launch() {
     assert((submitted == std::vector<unsigned>{32*4096, 64*4096}));
     assert(result.unstarted && result.report.packets == 0 && reaps == 0);
 }
+static void ordered_source_drains_complete_packets(unsigned total, bool buffered) {
+    using namespace std::chrono_literals;
+    using clock = std::chrono::steady_clock;
+    constexpr unsigned packet_size = 4096;
+    api::U230TxStreamOptions options;
+    options.packet_count = 0;
+    options.channel_mask = 3;
+    options.packets_per_dma = 8;
+    options.queue_depth = 3;
+    std::vector<std::vector<uint8_t>> buffers(3, std::vector<uint8_t>(8 * packet_size));
+    std::deque<driver::u230::QueuedTxCompletion> pending;
+    std::vector<unsigned> lengths;
+    unsigned produced = 0, submitted = 0, starts = 0, markers = 0;
+    bool exhausted = false;
+    const auto launch = clock::now() + 2ms;
+    const auto result = driver::u230::run_tx_ordered_pump(options, 1000, launch, 100ms,
+        [&](unsigned slot) { return buffers.at(slot).data(); },
+        [&](unsigned slot, unsigned bytes) {
+            const auto* packet = buffers.at(slot).data();
+            if (bytes == 16) {
+                assert(slot == 2 && exhausted && submitted == produced);
+                assert(driver::u230::iq_load_le(packet, 8) == (0x55e4000000000010ULL | (uint64_t(submitted) << 32)));
+                assert(driver::u230::iq_load_le(packet + 8, 8) == 0);
+                ++markers;
+            } else {
+                assert(slot < 2 && bytes && bytes % packet_size == 0 && starts == 1);
+                lengths.push_back(bytes / packet_size);
+                for (unsigned offset = 0; offset < bytes; offset += packet_size) {
+                    const auto header = driver::u230::decode_iq_header(packet + offset, packet_size, true);
+                    assert(header.seq == submitted && header.timestamp == 1000 + submitted * 510);
+                    assert(packet[offset + 16] == submitted + 1);
+                    ++submitted;
+                }
+            }
+            pending.push_back({slot, bytes, 0});
+        },
+        [&](auto) { assert(!pending.empty()); auto item = pending.front(); pending.pop_front(); return item; },
+        [&] { ++starts; }, {}, [](auto, bool) { assert(false); return false; }, {}, buffered,
+        [&](uint8_t* data, size_t bytes, uint64_t first_sample) {
+            assert(!exhausted && bytes == 4080 && first_sample == produced * 510);
+            if (produced == total) {
+                exhausted = true;
+                return false;
+            }
+            *data = static_cast<uint8_t>(++produced);
+            return true;
+        });
+    assert(submitted == total && produced == total && pending.empty());
+    assert(starts == unsigned(total != 0) && markers == starts && !result.unstarted);
+    std::vector<unsigned> expected_lengths;
+    for (unsigned remaining = total; remaining; remaining -= expected_lengths.back())
+        expected_lengths.push_back(std::min(8u, remaining));
+    assert(lengths == expected_lengths && result.report.packets == total);
+    assert(result.report.samples_per_channel == total * 510 && result.report.bytes == total * packet_size);
+    assert(result.report.dma_count == lengths.size() + markers);
+    assert(result.report.first_tick == (total ? 1000u : 0u));
+    assert(result.report.last_tick == (total ? 999u + total * 510 : 0u));
+}
+
 int main() {
+ for (bool buffered : {false, true}) {
+     for (unsigned total : {0u, 5u, 8u, 13u, 16u})
+         ordered_source_drains_complete_packets(total, buffered);
+ }
  buffered_tx_submits_before_launch();
  ordered_stop_seals_submitted_prefix(true);
  ordered_stop_seals_submitted_prefix(false,true);

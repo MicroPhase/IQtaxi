@@ -1,6 +1,7 @@
 #include "u230_device_impl.hpp"
 #include "u230_discovery.hpp"
 #include "u230_rx_streamer.hpp"
+#include "u230_tx_streamer.hpp"
 
 #include <stdexcept>
 #include <cmath>
@@ -49,7 +50,24 @@ api::rx_streamer::sptr u230_device_impl::get_rx_stream()
     unsupported("RX streamer");
 #endif
 }
-api::tx_streamer::sptr u230_device_impl::get_tx_stream() { unsupported("TX streamer"); }
+api::tx_streamer::sptr u230_device_impl::get_tx_stream()
+{
+#ifdef IQTAXI_HAS_U230_CANCEL
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    if (auto stream = _tx_stream.lock()) return stream;
+    const auto caps = getStreamCapabilities();
+    if (!caps.tx_source_stop) unsupported("TX streamer");
+    auto stream = std::make_shared<u230_tx_streamer>(
+        [control = _control](const auto& options, const auto& source) {
+            return control->transmitTxUntilDrained(options, std::chrono::milliseconds(1000), source);
+        },
+        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2);
+    _tx_stream = stream;
+    return stream;
+#else
+    unsupported("TX streamer");
+#endif
+}
 uint64_t u230_device_impl::getTimeTicks() { return getTimeContext().snapshot.tick; }
 void u230_device_impl::setTimestamp(uint64_t tick, uint32_t mode) {
     if(mode==0) setTimeNow(tick);
@@ -97,13 +115,11 @@ uint32_t u230_device_impl::get_tx_atten(size_t channel) {
 }
 void u230_device_impl::set_rx_gain(uint32_t gain, size_t channel) {
     validate_channel(channel);if(gain>77) throw std::invalid_argument("U230 RX gain exceeds 77 dB");
-    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
-    auto config=getRfConfiguration();config.rx_gain_db[channel]=gain;configureRf(config);
+    (void)setRxGain(channel, static_cast<int32_t>(gain));
 }
 void u230_device_impl::set_tx_atten(uint32_t attenuation, size_t channel) {
     validate_channel(channel);if(attenuation>89) throw std::invalid_argument("U230 legacy attenuation requires integer 0..89 dB");
-    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
-    auto config=getRfConfiguration();config.tx_attenuation_mdB[channel]=attenuation*1000;configureRf(config);
+    (void)setTxAttenuation(channel, attenuation * 1000);
 }
 void u230_device_impl::set_dma_mode(uint32_t) { unsupported("DMA mode selection"); }
 

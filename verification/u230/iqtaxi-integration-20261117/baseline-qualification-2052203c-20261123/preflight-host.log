@@ -1,0 +1,10 @@
+2026-11-23T15:54:09+08:00
+6.8.0-149-generic
+06:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7024]
+	Subsystem: Xilinx Corporation Device [10ee:0007]
+	Kernel driver in use: v3pcie
+	Kernel modules: v3pcie
+5.0 GT/s PCIe
+4
+D79C47961059634FF56A49B
+1024

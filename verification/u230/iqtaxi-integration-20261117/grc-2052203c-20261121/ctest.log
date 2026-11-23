@@ -1,0 +1,46 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-grc
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-grc
+      Start  1: ad9361_noos_context
+ 1/20 Test  #1: ad9361_noos_context ..............   Passed    0.00 sec
+      Start  2: iqtaxi_clock_reference
+ 2/20 Test  #2: iqtaxi_clock_reference ...........   Passed    5.20 sec
+      Start  3: u230_iq_protocol
+ 3/20 Test  #3: u230_iq_protocol .................   Passed    0.00 sec
+      Start  4: u230_rx_streamer
+ 4/20 Test  #4: u230_rx_streamer .................   Passed    0.05 sec
+      Start  5: u230_tx_streamer
+ 5/20 Test  #5: u230_tx_streamer .................   Passed    0.27 sec
+      Start  6: u230_capture_metadata
+ 6/20 Test  #6: u230_capture_metadata ............   Passed    0.01 sec
+      Start  7: u230_channel_mode
+ 7/20 Test  #7: u230_channel_mode ................   Passed    0.00 sec
+      Start  8: u230_tx_queued_pump
+ 8/20 Test  #8: u230_tx_queued_pump ..............   Passed    0.08 sec
+      Start  9: u230_rx_queued_pump
+ 9/20 Test  #9: u230_rx_queued_pump ..............   Passed    0.00 sec
+      Start 10: u230_stream_lifecycle
+10/20 Test #10: u230_stream_lifecycle ............   Passed    0.00 sec
+      Start 11: u230_rx_dma_pump
+11/20 Test #11: u230_rx_dma_pump .................   Passed    0.03 sec
+      Start 12: u230_control_protocol
+12/20 Test #12: u230_control_protocol ............   Passed    0.01 sec
+      Start 13: u230_device_factory
+13/20 Test #13: u230_device_factory ..............   Passed    0.01 sec
+      Start 14: u230_device_capabilities
+14/20 Test #14: u230_device_capabilities .........   Passed    0.87 sec
+      Start 15: u230_rf_path
+15/20 Test #15: u230_rf_path .....................   Passed    0.00 sec
+      Start 16: u230_ad9361_init
+16/20 Test #16: u230_ad9361_init .................   Passed    0.00 sec
+      Start 17: u230_noos_platform
+17/20 Test #17: u230_noos_platform ...............   Passed    0.00 sec
+      Start 18: u230_ad9361_clock
+18/20 Test #18: u230_ad9361_clock ................   Passed    0.00 sec
+      Start 19: u230_peripheral_control
+19/20 Test #19: u230_peripheral_control ..........   Passed    0.27 sec
+      Start 20: u230_grc_contract
+20/20 Test #20: u230_grc_contract ................   Passed    0.14 sec
+
+100% tests passed, 0 tests failed out of 20
+
+Total Test time (real) =   6.97 sec

@@ -7,6 +7,7 @@
 #include <gnuradio/sync_block.h>
 #include <gnuradio/iqtaxi/rx_source.h>
 #include <gnuradio/iqtaxi/tx_sink.h>
+#include <gnuradio/iqtaxi/u230_blocks.h>
 
 namespace py = pybind11;
 
@@ -53,4 +54,27 @@ PYBIND11_MODULE(iqtaxi_python, m)
         .def("set_center_freq", &gr::iqtaxi::tx_sink::set_center_freq)
         .def("set_attenuation", &gr::iqtaxi::tx_sink::set_attenuation)
         .def("set_attenuation_ch1", &gr::iqtaxi::tx_sink::set_attenuation_ch1);
+    using gr::iqtaxi::u230_rx_source;
+    using gr::iqtaxi::u230_tx_sink;
+    py::class_<u230_rx_source, gr::sync_block, u230_rx_source::sptr>(m, "u230_rx_source")
+        .def(py::init(&u230_rx_source::make))
+        .def("configure_idle", &u230_rx_source::configure_idle)
+        .def("retain_rf_for_retune", &u230_rx_source::retain_rf_for_retune)
+        .def("set_gain", &u230_rx_source::set_gain)
+        .def("set_gain_ch1", &u230_rx_source::set_gain_ch1)
+        .def("received_samples", &u230_rx_source::received_samples)
+        .def("rx_gaps", &u230_rx_source::rx_gaps)
+        .def("applied_center_freq", &u230_rx_source::applied_center_freq)
+        .def("applied_sample_rate", &u230_rx_source::applied_sample_rate)
+        .def("failed", &u230_rx_source::failed);
+    py::class_<u230_tx_sink, gr::sync_block, u230_tx_sink::sptr>(m, "u230_tx_sink")
+        .def(py::init(&u230_tx_sink::make))
+        .def("configure_idle", &u230_tx_sink::configure_idle)
+        .def("accepted_samples", &u230_tx_sink::accepted_samples)
+        .def("played_samples", &u230_tx_sink::played_samples)
+        .def("set_attenuation", &u230_tx_sink::set_attenuation)
+        .def("set_attenuation_ch1", &u230_tx_sink::set_attenuation_ch1)
+        .def("rf_enabled", &u230_tx_sink::rf_enabled)
+        .def("applied_center_freq", &u230_tx_sink::applied_center_freq)
+        .def("failed", &u230_tx_sink::failed);
 }

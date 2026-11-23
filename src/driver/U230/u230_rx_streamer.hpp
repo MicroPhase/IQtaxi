@@ -18,7 +18,8 @@ public:
     using Run = std::function<void(const api::U230RxStreamOptions&,
         const std::function<bool()>&, const api::U230RxPacketConsumer&, const Signal&)>;
 
-    u230_rx_streamer(Run run, std::function<uint32_t()> rate, bool mask2, size_t capacity = 512);
+    // 4096 packets cover about 34 ms of host scheduling latency at 2R/61.44 MS/s.
+    u230_rx_streamer(Run run, std::function<uint32_t()> rate, bool mask2, size_t capacity = 4096);
     ~u230_rx_streamer() override;
 
     size_t get_num_channels() const override;

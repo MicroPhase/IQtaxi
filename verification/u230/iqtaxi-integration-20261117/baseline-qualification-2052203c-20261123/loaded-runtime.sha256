@@ -1,0 +1,5 @@
+767b6b99fc51678630e9987fd59f0e5672321c5235ea306cad5b7dfa7d68608d  /usr/local/lib/libgnuradio-iqtaxi.so
+3a44bd60f1d997936cfa75252195a1a4fdbdc0d22fc2c85d74b08750a21086ff  /usr/local/lib/libsdr_core.so.1.0.0
+7dad4ba2c368c0ce397d56e5b001ae2fef80b23d85f63c6b8e6847460001f8ff  /usr/local/lib/libsdr_driver.so.1.0.0
+65242254fff717d6637b3fff5487a196b09e5a89f21ae69248cb2c8a1e8bf6f6  /usr/local/lib/libv3pcie.so.1.0
+7ac68816c2545fa3b658f6515b63eb6c4985bd5c6a54f0414ce8892b3bc16a2e  /usr/local/lib/python3/dist-packages/gnuradio/iqtaxi/_iqtaxi_swig.so

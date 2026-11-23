@@ -1,6 +1,6 @@
 # U230 IQTAXI 上位机集成实施计划
 
-> 执行方式：`superpowers:executing-plans`，在当前会话顺序推进；不自动派生子代理。Task1/2已按下列证据完成；Task3已完成能力审计/有限路径回归与互锁修复，但开放式流安全门未通过，Task4/5/6暂停，其余任务仍待实施，不能把计划内容当作已实现。每任务按红测试 → 最小实现 → 绿测试/依赖回归 → 同步文档及证据执行；提交必须另获用户明确确认。
+> 执行方式：`superpowers:executing-plans`，当前会话顺序推进，不自动派生子代理。每任务按复现 → 最小修复 → 回归 → 同步文档和证据执行；提交必须另获用户明确确认。以下验收矩阵区分已通过范围与尚未满足的原始条目。
 
 **Goal:** 将已有 U230 专用控制/有限收发接入 IQTAXI 公共设备和真实可支持的流/时间能力，继而接入 SoapySDR/GNU Radio。
 
@@ -10,7 +10,19 @@
 
 **Spec:** [集成设计](../specs/2026-11-17-u230-iqtaxi-integration-design.md)。
 
-> **后继前置（2026-11-17）：** 用户已授权独立解决FPGA/驱动停止与DMA取消，再补精确突发/多设备共同T启动；[新架构设计](../specs/2026-11-17-u230-stream-stop-burst-sync-design.md)待审阅。当前计划的host-only限制保留为历史范围，新前置有独立设计/计划/测试与候选产物；不能提前勾选Task3–6，也不构成提交授权。
+> **后继前置（2026-11-17）：** FPGA/驱动停止与 DMA 取消、精确突发和多设备共同 T 启动由已确认的[跨层设计](../specs/2026-11-17-u230-stream-stop-burst-sync-design.md)单独跟踪；本计划的 host-only 约束不适用于该跨层工作。
+
+## 2026-11-23 验收矩阵
+
+| 任务 | 已验收范围 | 未收口范围 |
+| --- | --- | --- |
+| 1：工厂 | [Linux ON/OFF、实板身份、租约](../../../verification/u230/iqtaxi-integration-20261117/task1/README.md) | Windows 未构建。 |
+| 2：公共控制 | [Linux 公共 RF、时间、PPS/参考](../../../verification/u230/iqtaxi-integration-20261117/task2/README.md) | 不等于全频段 RF 签核。 |
+| 3：生命周期 | [`2052203c` 专用 STOP 18 轮、单侧重开 12 轮、真实 RX 超时和同代次恢复 5 轮](../../../verification/u230/iqtaxi-integration-20261117/app-2052203c-20261121/README.md) | 真实 TX 结算超时和缓冲区所有权；异常生命周期未整项签核。 |
+| 4：公共 streamer | [包对齐公共 RX/TX、共用租约、三 mask × 三 STOP 顺序、满速约 10 s](../../../verification/u230/iqtaxi-integration-20261117/app-tx-2052203c-20261121/README.md) | 精确任意样本尾部、公共层完整定时语义。 |
+| 5：SoapySDR | [立即激活双工、格式和通道组合、重复启停](../../../verification/u230/iqtaxi-integration-20261117/app-tx-2052203c-20261121/README.md)；[Gqrx 4 MS/s 接收、调谐与 WFM 录音](../../../verification/u230/iqtaxi-integration-20261117/app-2052203c-20261121/README.md) | 定时激活、突发标志；不把 4 MS/s 结果外推到满速。 |
+| 6：GNU Radio | [原生 C++ 收发三轮 60 s](../../../verification/u230/iqtaxi-integration-20261117/grc-native-2052203c-20261123/README.md)；[简洁 2R2T 的 FFT 短测及失败](../../../verification/u230/iqtaxi-integration-20261117/grc-simple-2052203c-20261123/README.md)；满速轮次均为 TX Muted。 | `rx_time`/断点标签、定时/突发；中心频率和采样率会自动应用但需停流，RX 带宽仅启动时设置。 |
+| 7：发布 | 已有应用实板记录和开发检查点，尚未放行。 | 按下方发布门禁验证固定组合；真实多板同步、外部参考及射频签核另记。 |
 
 ## 全局约束
 
@@ -100,7 +112,7 @@
 
 **2026-11-20 应用接入进度**
 
-Task 4 的公共连续 RX 及 Task 5 的 SoapySDR RX 通路已实现和实板验证。GNU Radio 与 Gqrx 经 `gr-osmosdr` 使用 SoapySDR RX，Task 6 的 IQTAXI 原生块及 TX 适配仍待完成。公共 TX streamer、定时激活、任意尾包及发布验收项保持未勾选。[使用说明](../../U230_SOAPYSDR.md) · [应用实测](../../../verification/u230/iqtaxi-integration-20261117/app-rx-20261120/README.md)
+当时验证了公共 RX 和经 `gr-osmosdr` 的 Soapy 接收，是历史结果。公共 TX 和 IQTAXI 原生块的后继实测见页首矩阵。[当时的应用实测](../../../verification/u230/iqtaxi-integration-20261117/app-rx-20261120/README.md)
 
 ## Task 7：统一实板验收与文档归档
 
@@ -111,6 +123,13 @@ Task 4 的公共连续 RX 及 Task 5 的 SoapySDR RX 通路已实现和实板验
 - [ ] 分别运行原生、Soapy、GNU Radio真实入口；Gqrx单列检查安装桥接链路和实际收听，未执行不勾选。UHD/srsRAN/OAI不计本阶段已验收。
 - [ ] 新旧测试回归并核对U230 OFF构建；归档日志、命令、退出码、未提交输入哈希和所有失败。
 - [ ] 同步本计划、设计、用户文档与两仓库状态；停止RX/TX、静音并核对最终安全状态。等待用户确认，不提交。
+
+### 发布前按此顺序执行
+
+- [ ] **固定运行身份。** 在新一轮复测前记录运行时 BUILD_ID、bit/DCP 哈希、模块 `srcversion`/哈希、实际加载的 `libv3pcie`、IQTAXI 和插件路径/哈希、工作树输入、内核、采样率、mask、TX Muted 与板卡初始状态。工程保存的 generic 不算板上读回。
+- [ ] **分别归因三种失败。** Ring 分配记录方向、slot 数/大小、失败 errno 和内核分配日志；应用 RX 溢出同时采集 ring REAP、应用 FIFO 高水位和 GNU Radio 消费服务间隙；TX 欠载在同一故障保留实际提交、DMA 进度、播放器 commit（含历史第 33 包边界）和 DAC valid。每种失败保留独立对照，不能凭一次成功复跑关闭。
+- [ ] **实测 TX DMA 结算超时和恢复。** 在 TX 静音、有真实在途描述符，并能受控推迟结算的条件下触发超时；记录 generation、映射、终态和清理前播放快照。超时后不得提前 FLUSH、释放或复用未结算缓冲；证明每笔请求只产生一个终态，确认结算后新代次才能重开，并验证运行中 RX 不出现间断。缺少可控实板触发手段则保持未验收；应用断供与软件故障注入不能替代。
+- [ ] **同一候选跑满速阶梯和恢复矩阵。** 先跑 1 分钟功能压力、再 10 分钟满速；最终在空闲和固定 CPU/内存压力下各跑一轮 60 分钟，两轮均加入本地状态与定期 SPI/AXI 控制。记录吞吐、控制和服务间隙、丢失/重复/错序、时间断点、溢出、欠载。核对冷启动、重枚举、回滚，保存每轮命令、退出码、失败和最终空闲/静音读回。完整门槛见 [P4 路线图](/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/docs/superpowers/plans/2026-11-07-u230-sdr-roadmap.md)。
 
 ## 执行命令基线与完成规则
 

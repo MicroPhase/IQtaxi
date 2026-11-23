@@ -8,10 +8,10 @@ parameters:
   label: Device
   dtype: enum
   default: '"E206"'
-  options: ['"E100"', '"E200"', '"E206"', '"M300_XDMA"', '"FNIC_XDMA"']
-  option_labels: [E100 (MP2021 6G/10G), E200 (AD9361), E206 (MP2021), M300 (PCIe), FNIC (PCIe)]
+  options: ['"E100"', '"E200"', '"E206"', '"M300_XDMA"', '"FNIC_XDMA"', '"U230_PCIE"']
+  option_labels: [E100 (MP2021 6G/10G), E200 (AD9361), E206 (MP2021), M300 (PCIe), FNIC (PCIe), U230 (PCIe)]
 - id: addr
-  label: Address
+  label: Address / FPGA ID
   dtype: string
   default: '"192.168.1.11"'
 - id: channels
@@ -41,17 +41,26 @@ parameters:
   label: Packet Samples
   dtype: int
   default: 1024
+  hide: ${ 'all' if device == '"U230_PCIE"' else 'none' }
 - id: timed
   label: Timed TX
   dtype: enum
   default: 'False'
   options: ['False', 'True']
   option_labels: [No, Yes]
+  hide: ${ 'all' if device == '"U230_PCIE"' else 'none' }
 - id: start_delay_ms
   label: Start Delay ms
   dtype: real
   default: 0
-  hide: ${ 'none' if timed == 'True' else 'part' }
+  hide: ${ 'all' if device == '"U230_PCIE"' else 'none' if timed == 'True' else 'part' }
+- id: tx_mode
+  label: U230 TX Mode
+  dtype: enum
+  default: muted
+  options: [muted, rf]
+  option_labels: [Muted, RF]
+  hide: ${ 'none' if device == '"U230_PCIE"' else 'all' }
 
 inputs:
 - domain: stream
@@ -60,20 +69,31 @@ inputs:
   multiplicity: ${ channels }
 
 asserts:
-- ${ channels == 1 or device in ('"M300"', '"M300_XDMA"', '"M300_PCIE"', '"FNIC_XDMA"') }
+- ${ channels in (1, 2) and (channels == 1 or device in ('"M300"', '"M300_XDMA"', '"M300_PCIE"', '"FNIC_XDMA"', '"U230_PCIE"')) }
+- ${ device != '"U230_PCIE"' or timed == 'False' }
 
 templates:
   imports: from gnuradio import iqtaxi
-  make: iqtaxi.tx_sink(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${attenuation}, ${samples_per_packet}, ${timed}, ${start_delay_ms}, ${channels}, ${attenuation_ch1})
+  make: |-
+    % if str(device) == '"U230_PCIE"':
+    iqtaxi.u230_tx_sink(${addr}, ${sample_rate}, ${center_freq}, ${3 if channels() == 2 else 1}, ${attenuation}, ${attenuation_ch1}, "${tx_mode}")
+    % else:
+    iqtaxi.tx_sink(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${attenuation}, ${samples_per_packet}, ${timed}, ${start_delay_ms}, ${channels}, ${attenuation_ch1})
+    % endif
   callbacks:
-  - set_sample_rate(${sample_rate})
-  - set_center_freq(${center_freq})
+  - "${'' if str(device) == '\"U230_PCIE\"' else 'set_sample_rate(%s)' % sample_rate}"
+  - "${'' if str(device) == '\"U230_PCIE\"' else 'set_center_freq(%s)' % center_freq}"
   - set_attenuation(${attenuation})
-  - set_attenuation_ch1(${attenuation_ch1})
+  - "${'' if str(device) == '\"U230_PCIE\"' and channels() != 2 else 'set_attenuation_ch1(%s)' % attenuation_ch1}"
 
 documentation: |-
   M300 supports one or two transmit channels. In 2T mode input TX0 maps to
   AD9361 TX1 and input TX1 maps to AD9361 TX2. RX and TX channel counts must
   match when both blocks use the same M300 because channel_enable is shared.
+
+  For U230 (PCIe), use FPGA ID 0. Match the RX sample rate and channel
+  count, and set RF parameters before starting. TX defaults to Muted;
+  continuous TX only, without timed bursts. Finite inputs must align to
+  1020 samples per channel for 1T or 510 for 2T.
 
 file_format: 1

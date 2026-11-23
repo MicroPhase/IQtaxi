@@ -1,0 +1,2 @@
+Nov 23 15:55:59 wcc-B760 kernel: v3pcie 0000:06:00.0: RX_RING ch=1 submitted=28255 completed=28255 errors=14 high_water=16 empty_count=0 max_empty_ns=0 max_event_gap_ns=2359184
+Nov 23 15:55:59 wcc-B760 kernel: v3pcie 0000:06:00.0: TX_RING ch=1 submitted=28258 completed=28258 errors=0 high_water=16 empty_count=1 max_empty_ns=2936855 max_event_gap_ns=21731696

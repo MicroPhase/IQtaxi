@@ -163,7 +163,6 @@ int main()
                       impl->control_info().capabilities == 0xf, "identified control metadata lost");
                 check(boundary.opens == 1 && boundary.requests == 1 &&
                       boundary.selected_id == id, "factory opened/probed more than once");
-                expect_error([&] { (void)device->get_tx_stream(); }, "not supported");
                 expect_error([&] { device->setTimestamp(10, 2); }, "timestamp mode");
                 expect_error([&] { device->set_channel_enable(3); }, "not supported");
                 expect_error([&] { (void)device->getSampleRate(); }, "initialize AD9361");
@@ -180,6 +179,7 @@ int main()
                 expect_error([&] { device->set_clock_reference_source(sdr::api::ClockReferenceSource::pps); },
                              "does not support");
                 check(boundary.requests == 1, "unsupported call touched hardware");
+                // Stream capability probing is exercised in u230_device_capabilities_test.
                 const auto busy = u230::probe(addr);
                 check(busy.status == u230::probe_status::busy && !busy.error.empty(),
                       "discovery failed to distinguish an exclusively owned device");

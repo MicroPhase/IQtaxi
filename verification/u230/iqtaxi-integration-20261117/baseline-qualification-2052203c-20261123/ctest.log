@@ -1,0 +1,159 @@
+Internal ctest changing into directory: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-grc
+Test project /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/build/u230-grc
+      Start  1: ad9361_noos_context
+ 1/22 Test  #1: ad9361_noos_context ..............   Passed    0.00 sec
+      Start  2: iqtaxi_clock_reference
+ 2/22 Test  #2: iqtaxi_clock_reference ...........   Passed    5.20 sec
+      Start  3: u230_iq_protocol
+ 3/22 Test  #3: u230_iq_protocol .................   Passed    0.00 sec
+      Start  4: u230_rx_streamer
+ 4/22 Test  #4: u230_rx_streamer .................   Passed    0.05 sec
+      Start  5: u230_tx_streamer
+ 5/22 Test  #5: u230_tx_streamer .................   Passed    0.27 sec
+      Start  6: u230_capture_metadata
+ 6/22 Test  #6: u230_capture_metadata ............   Passed    0.00 sec
+      Start  7: u230_channel_mode
+ 7/22 Test  #7: u230_channel_mode ................   Passed    0.00 sec
+      Start  8: u230_tx_queued_pump
+ 8/22 Test  #8: u230_tx_queued_pump ..............   Passed    0.07 sec
+      Start  9: u230_rx_queued_pump
+ 9/22 Test  #9: u230_rx_queued_pump ..............   Passed    0.00 sec
+      Start 10: u230_stream_lifecycle
+10/22 Test #10: u230_stream_lifecycle ............   Passed    0.00 sec
+      Start 11: u230_rx_dma_pump
+11/22 Test #11: u230_rx_dma_pump .................   Passed    0.04 sec
+      Start 12: u230_control_protocol
+12/22 Test #12: u230_control_protocol ............   Passed    0.00 sec
+      Start 13: u230_device_factory
+13/22 Test #13: u230_device_factory ..............   Passed    0.00 sec
+      Start 14: u230_device_capabilities
+14/22 Test #14: u230_device_capabilities .........   Passed    1.15 sec
+      Start 15: u230_rf_path
+15/22 Test #15: u230_rf_path .....................   Passed    0.00 sec
+      Start 16: u230_ad9361_init
+16/22 Test #16: u230_ad9361_init .................   Passed    0.00 sec
+      Start 17: u230_noos_platform
+17/22 Test #17: u230_noos_platform ...............   Passed    0.00 sec
+      Start 18: u230_ad9361_clock
+18/22 Test #18: u230_ad9361_clock ................   Passed    0.00 sec
+      Start 19: u230_peripheral_control
+19/22 Test #19: u230_peripheral_control ..........   Passed    0.26 sec
+      Start 20: u230_grc_contract
+20/22 Test #20: u230_grc_contract ................   Passed    0.21 sec
+      Start 21: u230_grc_examples
+21/22 Test #21: u230_grc_examples ................***Failed    5.68 sec
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_1r1t.grc
+>>> Generating: /tmp/tmp_ykhiu9m/u230_gui_1r1t.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_2r2t.grc
+>>> Generating: /tmp/tmp_ykhiu9m/u230_gui_2r2t.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_duplex.grc
+>>> Generating: /tmp/tmp_ykhiu9m/u230_duplex.py
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_tx_sink.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_rx_source" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_rx_source.block.yml
+WARNING:gnuradio.grc.core.platform.block_loader:Block with id "iqtaxi_u230_tx_sink" loaded from
+  /usr/local/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+overwritten by
+  /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc/iqtaxi_u230_tx_sink.block.yml
+<<< Welcome to GNU Radio Companion Compiler v3.8.5.0-6-g57bd109d >>>
+
+Block paths:
+	/home/wcc/.grc_gnuradio
+	/usr/local/share/gnuradio/grc/blocks
+	/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/grc
+
+>>> Loading: /home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/src/gnuradio/u230_gui_2r2t_simple.grc
+>>> Generating: /tmp/tmp_ykhiu9m/u230_gui_2r2t_simple.py
+Traceback (most recent call last):
+  File "/home/wcc/mp_demo/custom_api/MICROPHASE_IQ_TAXI/tests/u230_grc_examples_test.py", line 183, in <module>
+    assert "iqtaxi.u230_tx_sink('0', samp_rate, tx_lo_freq, 3, tx_att, tx_att_ch1, \"muted\")" in simple
+AssertionError
+
+      Start 22: u230_grc_fft
+22/22 Test #22: u230_grc_fft .....................   Passed    3.16 sec
+
+95% tests passed, 1 tests failed out of 22
+
+Total Test time (real) =  16.13 sec
+
+The following tests FAILED:
+	 21 - u230_grc_examples (Failed)
+Errors while running CTest

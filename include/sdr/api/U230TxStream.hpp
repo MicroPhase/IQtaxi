@@ -31,5 +31,11 @@ struct U230TxStreamReport {
 // The callback runs synchronously and must keep up with the selected RF rate.
 using U230TxPayloadProducer = std::function<void(uint8_t* payload, size_t bytes,
                                                uint64_t first_sample)>;
+// Return true after filling one complete 4080-byte payload. Return false
+// only when the source is closed and drained. False submits no data for this
+// call. A streaming source must bound any wait and report starvation as an
+// error. Timing and channel order are the same as U230TxPayloadProducer.
+using U230TxPacketSource = std::function<bool(uint8_t* payload, size_t bytes,
+                                             uint64_t first_sample)>;
 }} // namespace
 #endif

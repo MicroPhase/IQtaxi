@@ -49,6 +49,14 @@ api::U230RfConfiguration u230_device_capabilities::configureRf(const api::U230Rf
       catch(const std::invalid_argument&) {throw;}
       catch(...) {++_generation;_rate=0;_time_rate_valid=false;_pending_time.reset(); _time_request_id=0;throw;}
 }
+int32_t u230_device_capabilities::setRxGain(size_t channel, int32_t gain_db) {
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    return _control->setRxGain(channel, gain_db);
+}
+uint32_t u230_device_capabilities::setTxAttenuation(size_t channel, uint32_t attenuation_mdB) {
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    return _control->setTxAttenuation(channel, attenuation_mdB);
+}
 api::U230TimeContext u230_device_capabilities::getTimeContext() {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     const auto s = _control->getTimeSnapshot();

@@ -1,0 +1,5 @@
+-- Install configuration: "Release"
+-- Installing: /tmp/u230-grc.4G9nLS/stage/lib/python3/dist-packages/iqtaxi_u230.py
+-- Installing: /tmp/u230-grc.4G9nLS/stage/share/gnuradio/grc/blocks/iqtaxi_u230_rx_source.block.yml
+-- Installing: /tmp/u230-grc.4G9nLS/stage/share/gnuradio/grc/blocks/iqtaxi_u230_tx_sink.block.yml
+-- Installing: /tmp/u230-grc.4G9nLS/stage/share/gnuradio/examples/iqtaxi/u230_duplex.grc

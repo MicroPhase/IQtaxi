@@ -8,10 +8,10 @@ parameters:
   label: Device
   dtype: enum
   default: '"E206"'
-  options: ['"E100"', '"E200"', '"E206"', '"M300_XDMA"', '"FNIC_XDMA"']
-  option_labels: [E100 (MP2021 6G/10G), E200 (AD9361), E206 (MP2021), M300 (PCIe), FNIC (PCIe)]
+  options: ['"E100"', '"E200"', '"E206"', '"M300_XDMA"', '"FNIC_XDMA"', '"U230_PCIE"']
+  option_labels: [E100 (MP2021 6G/10G), E200 (AD9361), E206 (MP2021), M300 (PCIe), FNIC (PCIe), U230 (PCIe)]
 - id: addr
-  label: Address
+  label: Address / FPGA ID
   dtype: string
   default: '"192.168.1.11"'
 - id: channels
@@ -28,6 +28,11 @@ parameters:
   label: Center Frequency
   dtype: real
   default: 100e6
+- id: rf_bandwidth
+  label: RX RF Bandwidth (Hz)
+  dtype: real
+  default: '3000000'
+  hide: ${ 'none' if device == '"U230_PCIE"' else 'all' }
 - id: gain
   label: RX0 Gain
   dtype: real
@@ -41,6 +46,7 @@ parameters:
   label: Work Samples
   dtype: int
   default: 4096
+  hide: ${ 'all' if device == '"U230_PCIE"' else 'none' }
 
 outputs:
 - domain: stream
@@ -49,20 +55,30 @@ outputs:
   multiplicity: ${ channels }
 
 asserts:
-- ${ channels == 1 or device in ('"M300"', '"M300_XDMA"', '"M300_PCIE"', '"FNIC_XDMA"') }
+- ${ channels in (1, 2) and (channels == 1 or device in ('"M300"', '"M300_XDMA"', '"M300_PCIE"', '"FNIC_XDMA"', '"U230_PCIE"')) }
 
 templates:
   imports: from gnuradio import iqtaxi
-  make: iqtaxi.rx_source(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${gain}, ${samples_per_work}, ${channels}, ${gain_ch1})
+  make: |-
+    % if str(device) == '"U230_PCIE"':
+    iqtaxi.u230_rx_source(${addr}, ${sample_rate}, ${center_freq}, ${3 if channels() == 2 else 1}, ${gain}, ${gain_ch1}, ${rf_bandwidth})
+    % else:
+    iqtaxi.rx_source(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${gain}, ${samples_per_work}, ${channels}, ${gain_ch1})
+    % endif
   callbacks:
-  - set_sample_rate(${sample_rate})
-  - set_center_freq(${center_freq})
+  - "${'' if str(device) == '\"U230_PCIE\"' else 'set_sample_rate(%s)' % sample_rate}"
+  - "${'' if str(device) == '\"U230_PCIE\"' else 'set_center_freq(%s)' % center_freq}"
   - set_gain(${gain})
-  - set_gain_ch1(${gain_ch1})
+  - "${'' if str(device) == '\"U230_PCIE\"' and channels() != 2 else 'set_gain_ch1(%s)' % gain_ch1}"
 
 documentation: |-
   M300 supports one or two receive channels. In 2R mode output RX0 maps to
   AD9361 RX1 and output RX1 maps to AD9361 RX2. RX and TX channel counts must
   match when both blocks use the same M300 because channel_enable is shared.
+
+  For U230 (PCIe), use FPGA ID 0 rather than an IP address. 1R uses the
+  first physical channel; 2R uses both. Set rate, LO and RX RF bandwidth before starting.
+  RX gain can be changed while streaming, independently per selected channel.
+  U230 RX and TX sharing an FPGA ID require matching counts and rates.
 
 file_format: 1

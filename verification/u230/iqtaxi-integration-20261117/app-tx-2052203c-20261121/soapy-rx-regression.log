@@ -1,0 +1,13 @@
+PASS mask=1 format=CS16 pass=0 samples_per_channel=50323
+PASS mask=1 format=CS16 pass=1 samples_per_channel=50323
+PASS mask=1 format=CF32 pass=0 samples_per_channel=50323
+PASS active RX retune requested=101000000 actual=100999998 Hz
+PASS mask=1 format=CF32 pass=1 samples_per_channel=50323
+PASS mask=2 format=CS16 pass=0 samples_per_channel=50323
+PASS mask=2 format=CS16 pass=1 samples_per_channel=50323
+PASS mask=2 format=CF32 pass=0 samples_per_channel=50323
+PASS mask=2 format=CF32 pass=1 samples_per_channel=50323
+PASS mask=3 format=CS16 pass=0 samples_per_channel=50323
+PASS mask=3 format=CS16 pass=1 samples_per_channel=50323
+PASS mask=3 format=CF32 pass=0 samples_per_channel=50323
+PASS mask=3 format=CF32 pass=1 samples_per_channel=50323

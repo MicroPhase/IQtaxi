@@ -1,0 +1,32 @@
+U230 TX playback verified: packets=6 samples_per_channel=6120 first=215108886171 last=215108892290
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 1019 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=1020 first=215109154053 last=215109155072
+PASS_SOAPY_TX [0] CS16 1020
+U230 TX playback verified: packets=6 samples_per_channel=6120 first=215109336709 last=215109342828
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 1019 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=1020 first=215109609885 last=215109610904
+PASS_SOAPY_TX [0] CF32 1020
+U230 TX playback verified: packets=6 samples_per_channel=6120 first=215109812471 last=215109818590
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 1019 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=1020 first=215110081261 last=215110082280
+PASS_SOAPY_TX [1] CS16 1020
+U230 TX playback verified: packets=6 samples_per_channel=6120 first=215110250254 last=215110256373
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 1019 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=1020 first=215110517638 last=215110518657
+PASS_SOAPY_TX [1] CF32 1020
+U230 TX playback verified: packets=6 samples_per_channel=3060 first=215110671030 last=215110674089
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 509 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=510 first=215110804757 last=215110805266
+PASS_SOAPY_TX [0, 1] CS16 510
+U230 TX playback verified: packets=6 samples_per_channel=3060 first=215110988217 last=215110991276
+U230 TX playback verified: packets=0 samples_per_channel=0 first=0 last=0
+U230 TX stopped with 509 samples per channel below one IQ packet
+U230 TX playback verified: packets=1 samples_per_channel=510 first=215111132581 last=215111133090
+PASS_SOAPY_TX [0, 1] CF32 510
+U230 TX playback verified: packets=8192 samples_per_channel=4177920 first=215111328976 last=215115506895
+PASS_SOAPY_DUPLEX tx_samples_per_channel=4177920 rx_samples_per_channel=4190208 rate=4000000

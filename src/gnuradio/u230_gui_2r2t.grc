@@ -1,0 +1,540 @@
+options:
+  parameters:
+    author: ''
+    category: '[GRC Hier Blocks]'
+    cmake_opt: ''
+    comment: ''
+    copyright: ''
+    description: ''
+    gen_cmake: 'On'
+    gen_linking: dynamic
+    generate_options: qt_gui
+    hier_block_src_path: '.:'
+    id: u230_gui_2r2t
+    max_nouts: '0'
+    output_language: python
+    placement: (0,0)
+    qt_qss_theme: ''
+    realtime_scheduling: ''
+    run: 'True'
+    run_command: '{python} -u {filename}'
+    run_options: prompt
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    title: U230 PCIe 2R2T
+    window_size: (1000,1000)
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+
+blocks:
+- name: bb_freq
+  id: variable_qtgui_range
+  parameters:
+    comment: ''
+    gui_hint: 0,0,1,2
+    label: TX baseband tone (Hz)
+    min_len: '200'
+    orient: Qt.Horizontal
+    rangeType: float
+    start: '-1000000'
+    step: '1000'
+    stop: '1000000'
+    value: '100000'
+    widget: counter_slider
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [848, 8]
+    rotation: 0
+    state: enabled
+- name: rx_gain
+  id: variable
+  parameters:
+    comment: ''
+    value: '20'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 152]
+    rotation: 0
+    state: enabled
+- name: rx_gain_ch1
+  id: variable
+  parameters:
+    comment: ''
+    value: '20'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [416, 152]
+    rotation: 0
+    state: enabled
+- name: tx_att
+  id: variable
+  parameters:
+    comment: ''
+    value: '60'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [624, 152]
+    rotation: 0
+    state: enabled
+- name: tx_att_ch1
+  id: variable
+  parameters:
+    comment: ''
+    value: '60'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [848, 152]
+    rotation: 0
+    state: enabled
+- name: display_rx0
+  id: blocks_keep_m_in_n
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    m: '32768'
+    maxoutbuf: '0'
+    minoutbuf: '65536'
+    n: '524288'
+    offset: '0'
+    type: complex
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [360, 288]
+    rotation: 0
+    state: enabled
+- name: display_rx1
+  id: blocks_keep_m_in_n
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    m: '32768'
+    maxoutbuf: '0'
+    minoutbuf: '65536'
+    n: '524288'
+    offset: '0'
+    type: complex
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [360, 544]
+    rotation: 0
+    state: enabled
+- name: lo_freq
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Startup RF center (Hz)
+    short_id: ''
+    type: eng_float
+    value: 100e6
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [416, 8]
+    rotation: 0
+    state: enabled
+- name: rx
+  id: iqtaxi_rx_source
+  parameters:
+    addr: '0'
+    affinity: ''
+    alias: ''
+    center_freq: lo_freq
+    channels: '2'
+    comment: ''
+    device: '"U230_PCIE"'
+    gain: rx_gain
+    gain_ch1: rx_gain_ch1
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    rf_bandwidth: rx_rf_bandwidth
+    sample_rate: samp_rate
+    samples_per_work: '4096'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [32, 368]
+    rotation: 0
+    state: enabled
+- name: rx_rf_bandwidth
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Startup RX RF bandwidth (Hz)
+    short_id: ''
+    type: eng_float
+    value: '3000000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [624, 8]
+    rotation: 0
+    state: enabled
+- name: samp_rate
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Startup sample rate (Hz)
+    short_id: ''
+    type: intx
+    value: '4000000'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 8]
+    rotation: 0
+    state: enabled
+- name: spectrum
+  id: qtgui_freq_sink_x
+  parameters:
+    affinity: ''
+    alias: ''
+    alpha1: '1.0'
+    alpha10: '1.0'
+    alpha2: '1.0'
+    alpha3: '1.0'
+    alpha4: '1.0'
+    alpha5: '1.0'
+    alpha6: '1.0'
+    alpha7: '1.0'
+    alpha8: '1.0'
+    alpha9: '1.0'
+    autoscale: 'False'
+    average: '0.2'
+    axislabels: 'True'
+    bw: samp_rate
+    color1: '"blue"'
+    color10: '"dark blue"'
+    color2: '"red"'
+    color3: '"green"'
+    color4: '"black"'
+    color5: '"cyan"'
+    color6: '"magenta"'
+    color7: '"yellow"'
+    color8: '"dark red"'
+    color9: '"dark green"'
+    comment: ''
+    ctrlpanel: 'False'
+    fc: lo_freq
+    fftsize: '1024'
+    freqhalf: 'True'
+    grid: 'False'
+    gui_hint: rx_views@2:1,0,1,1
+    label: Relative Gain
+    label1: RX1
+    label10: ''''''
+    label2: RX2
+    label3: ''''''
+    label4: ''''''
+    label5: ''''''
+    label6: ''''''
+    label7: ''''''
+    label8: ''''''
+    label9: ''''''
+    legend: 'True'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    name: RX1 / RX2 spectrum
+    nconnections: '2'
+    showports: 'False'
+    tr_chan: '0'
+    tr_level: '0.0'
+    tr_mode: qtgui.TRIG_MODE_FREE
+    tr_tag: '""'
+    type: complex
+    units: dB
+    update_time: '0.10'
+    width1: '1'
+    width10: '1'
+    width2: '1'
+    width3: '1'
+    width4: '1'
+    width5: '1'
+    width6: '1'
+    width7: '1'
+    width8: '1'
+    width9: '1'
+    wintype: firdes.WIN_BLACKMAN_hARRIS
+    ymax: '10'
+    ymin: '-140'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [696, 408]
+    rotation: 0
+    state: enabled
+- name: rx_views
+  id: qtgui_tab_widget
+  parameters:
+    num_tabs: '3'
+    label0: RX1
+    label1: RX2
+    label2: RX1 / RX2 Compare
+    gui_hint: 1,0,1,2
+  states: {coordinate: [1112, 152], state: enabled}
+- name: rx1_view
+  id: qtgui_sink_x
+  parameters:
+    bw: samp_rate
+    fc: lo_freq
+    fftsize: '1024'
+    gui_hint: rx_views@0:0,0,1,1
+    name: RX1
+    plotconst: 'True'
+    plotfreq: 'True'
+    plottime: 'True'
+    plotwaterfall: 'True'
+    rate: '10'
+    showrf: 'True'
+    type: complex
+    wintype: firdes.WIN_BLACKMAN_hARRIS
+  states: {coordinate: [696, 272], state: enabled}
+- name: rx2_view
+  id: qtgui_sink_x
+  parameters:
+    bw: samp_rate
+    fc: lo_freq
+    fftsize: '1024'
+    gui_hint: rx_views@1:0,0,1,1
+    name: RX2
+    plotconst: 'True'
+    plotfreq: 'True'
+    plottime: 'True'
+    plotwaterfall: 'True'
+    rate: '10'
+    showrf: 'True'
+    type: complex
+    wintype: firdes.WIN_BLACKMAN_hARRIS
+  states: {coordinate: [696, 664], state: enabled}
+- name: startup
+  id: snippet
+  parameters:
+    alias: ''
+    code: |-
+      from gnuradio.iqtaxi.u230_demo import configure_demo, install_level_controls, install_tuning_controls
+      configure_demo(self)
+      levels = install_level_controls(self, (self.rx_gain, self.rx_gain_ch1),
+                                      (self.tx_att, self.tx_att_ch1))
+      def update_display(rate, rx_lo, tx_lo):
+          self.set_lo_freq(rx_lo)
+          self.set_samp_rate(rate)
+      install_tuning_controls(self, self.lo_freq, self.lo_freq,
+                              self.rx_rf_bandwidth, update_display, levels)
+      # Older Qt GUI sinks resize plots before a newly shown tab lays out its frames.
+      for view in (self._rx1_view_win, self._rx2_view_win):
+          for plot in view.findChildren(Qt.QWidget):
+              if not plot.inherits('QwtPlot'):
+                  continue
+              frame = plot.parentWidget()
+              if frame.layout() is None:
+                  layout = Qt.QVBoxLayout(frame)
+                  layout.setContentsMargins(5, 5, 5, 5)
+                  layout.addWidget(plot)
+      fft_row = Qt.QHBoxLayout()
+      fft_row.addWidget(Qt.QLabel('FFT points', self.rx_views_widget_2))
+      self.fft_points = Qt.QComboBox(self.rx_views_widget_2)
+      self.fft_points.addItems(['1024', '2048', '4096', '8192'])
+      self.fft_points.setCurrentText(str(self.spectrum.fft_size()))
+      self.fft_points.currentIndexChanged[str].connect(lambda size: self.spectrum.set_fft_size(int(size)))
+      fft_row.addWidget(self.fft_points)
+      fft_row.addStretch()
+      self.rx_views_grid_layout_2.addLayout(fft_row, 0, 0)
+    comment: ''
+    priority: '0'
+    section: main_after_init
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1112, 8]
+    rotation: 0
+    state: enabled
+- name: tone
+  id: analog_sig_source_x
+  parameters:
+    affinity: ''
+    alias: ''
+    amp: '0.125'
+    comment: ''
+    freq: bb_freq
+    maxoutbuf: '0'
+    minoutbuf: '65536'
+    offset: '0'
+    phase: '0'
+    samp_rate: samp_rate
+    type: complex
+    waveform: analog.GR_COS_WAVE
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [32, 824]
+    rotation: 0
+    state: enabled
+- name: tx
+  id: iqtaxi_tx_sink
+  parameters:
+    addr: '0'
+    affinity: ''
+    alias: ''
+    attenuation: tx_att
+    attenuation_ch1: tx_att_ch1
+    center_freq: lo_freq
+    channels: '2'
+    comment: ''
+    device: '"U230_PCIE"'
+    sample_rate: samp_rate
+    samples_per_packet: '1024'
+    start_delay_ms: '0'
+    timed: 'False'
+    tx_mode: muted
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [360, 824]
+    rotation: 0
+    state: enabled
+- name: waveform
+  id: qtgui_time_sink_x
+  parameters:
+    affinity: ''
+    alias: ''
+    alpha1: '1.0'
+    alpha10: '1.0'
+    alpha2: '1.0'
+    alpha3: '1.0'
+    alpha4: '1.0'
+    alpha5: '1.0'
+    alpha6: '1.0'
+    alpha7: '1.0'
+    alpha8: '1.0'
+    alpha9: '1.0'
+    autoscale: 'True'
+    axislabels: 'True'
+    color1: blue
+    color10: dark blue
+    color2: red
+    color3: green
+    color4: black
+    color5: cyan
+    color6: magenta
+    color7: yellow
+    color8: dark red
+    color9: dark green
+    comment: ''
+    ctrlpanel: 'False'
+    entags: 'True'
+    grid: 'False'
+    gui_hint: rx_views@2:2,0,1,1
+    label1: RX1 I
+    label10: Signal 10
+    label2: RX1 Q
+    label3: RX2 I
+    label4: RX2 Q
+    label5: Signal 5
+    label6: Signal 6
+    label7: Signal 7
+    label8: Signal 8
+    label9: Signal 9
+    legend: 'True'
+    marker1: '-1'
+    marker10: '-1'
+    marker2: '-1'
+    marker3: '-1'
+    marker4: '-1'
+    marker5: '-1'
+    marker6: '-1'
+    marker7: '-1'
+    marker8: '-1'
+    marker9: '-1'
+    name: RX1 / RX2 I/Q waveform
+    nconnections: '2'
+    size: '1024'
+    srate: samp_rate
+    stemplot: 'False'
+    style1: '1'
+    style10: '1'
+    style2: '1'
+    style3: '1'
+    style4: '1'
+    style5: '1'
+    style6: '1'
+    style7: '1'
+    style8: '1'
+    style9: '1'
+    tr_chan: '0'
+    tr_delay: '0'
+    tr_level: '0.0'
+    tr_mode: qtgui.TRIG_MODE_FREE
+    tr_slope: qtgui.TRIG_SLOPE_POS
+    tr_tag: '""'
+    type: complex
+    update_time: '0.10'
+    width1: '1'
+    width10: '1'
+    width2: '1'
+    width3: '1'
+    width4: '1'
+    width5: '1'
+    width6: '1'
+    width7: '1'
+    width8: '1'
+    width9: '1'
+    ylabel: Amplitude
+    ymax: '1'
+    ymin: '-1'
+    yunit: '""'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [696, 536]
+    rotation: 0
+    state: enabled
+
+connections:
+- [display_rx0, '0', rx1_view, '0']
+- [display_rx1, '0', rx2_view, '0']
+- [display_rx0, '0', spectrum, '0']
+- [display_rx0, '0', waveform, '0']
+- [display_rx1, '0', spectrum, '1']
+- [display_rx1, '0', waveform, '1']
+- [rx, '0', display_rx0, '0']
+- [rx, '1', display_rx1, '0']
+- [tone, '0', tx, '0']
+- [tone, '0', tx, '1']
+
+metadata:
+  file_format: 1

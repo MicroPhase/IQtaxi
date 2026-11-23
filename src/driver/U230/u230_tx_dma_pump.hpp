@@ -116,19 +116,21 @@ struct OrderedTxResult {
 };
 
 // One synchronous producer owns the H2C direction. A stop predicate is sampled
-// before SUBMIT; a slot filled by the callback but not submitted is not accepted.
+// before SUBMIT in predicate mode. In source mode every returned packet
+// belongs to the stream and the last DMA request may contain fewer packets.
 template<class Map, class Submit, class Reap, class Start, class StopUnstarted>
 OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
         uint64_t first_tick, std::chrono::steady_clock::time_point launch,
         std::chrono::milliseconds stop_timeout, Map map, Submit submit,
         Reap reap, Start start, const std::function<bool()>& should_stop,
         StopUnstarted stop_unstarted, const api::U230TxPayloadProducer& produce,
-        bool completion_buffer = false)
+        bool completion_buffer = false, const api::U230TxPacketSource& source = {})
 {
     using clock = std::chrono::steady_clock;
     struct Request { unsigned slot, bytes; };
     if (options.packet_count || options.queue_depth<2 || options.queue_depth>16 ||
-        !options.packets_per_dma || options.packets_per_dma>1024 || !should_stop || !produce)
+        !options.packets_per_dma || options.packets_per_dma>1024 || (!source && (!should_stop || !produce)) ||
+        (source && (should_stop || produce)))
         throw std::invalid_argument("invalid ordered U230 TX pump options");
     const auto step=ticks_per_packet(options.channel_mask);
     const unsigned eob_slot=options.queue_depth-1;
@@ -146,9 +148,13 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
     auto& report=result.report;
     report.queued_dma=true;
     const auto stop=[&] {
-        if (result.deadline==clock::time_point{} && should_stop())
+        if (result.deadline==clock::time_point{} && !source && should_stop())
             result.deadline=clock::now()+stop_timeout;
         return result.deadline!=clock::time_point{};
+    };
+    const auto check_deadline=[&] {
+        if (result.deadline!=clock::time_point{} && clock::now()>=result.deadline)
+            throw std::system_error(ETIMEDOUT,std::generic_category(),"U230 ordered TX STOP deadline");
     };
     const auto post=[&](unsigned slot,unsigned bytes) {
         submit(slot,bytes);
@@ -194,51 +200,64 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
             } else {
                 const auto begin=clock::now();
                 const unsigned count=accepted ? options.packets_per_dma : std::min(32u,options.packets_per_dma);
-                if (accepted+count>UINT32_MAX)
-                    throw std::overflow_error("U230 ordered TX packet census would wrap");
-                (void)checked_last_tick(first_tick,accepted+count,step);
-                for (unsigned p=0;p<count && !stop();++p) {
-                    auto* packet=buffers[slot]+p*4096;
-                    const auto sample=(accepted+p)*step;
-                    produce(packet+16,4080,sample);
-                    encode_iq_header(packet,true,{4096,0,uint16_t(accepted+p),first_tick+sample});
+                if (!source) {
+                    if (accepted+count>UINT32_MAX)
+                        throw std::overflow_error("U230 ordered TX packet census would wrap");
+                    (void)checked_last_tick(first_tick,accepted+count,step);
+                }
+                unsigned filled=0;
+                for (;filled<count && (source || !stop());++filled) {
+                    auto* packet=buffers[slot]+filled*4096;
+                    const auto sample=(accepted+filled)*step;
+                    if (source) {
+                        if (!source(packet+16,4080,sample)) {
+                            result.deadline=clock::now()+stop_timeout;
+                            break;
+                        }
+                        if (accepted+filled==UINT32_MAX)
+                            throw std::overflow_error("U230 ordered TX packet census would wrap");
+                        (void)checked_last_tick(first_tick,accepted+filled+1,step);
+                    } else {
+                        produce(packet+16,4080,sample);
+                    }
+                    encode_iq_header(packet,true,{4096,0,uint16_t(accepted+filled),first_tick+sample});
                 }
                 report.max_fill_ns=std::max(report.max_fill_ns,uint64_t(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-begin).count()));
+                if (source && !filled) break;
                 if (accepted && !continued) {
-                    while (!stop() && clock::now()<launch) {
+                    while ((source || !stop()) && clock::now()<launch) {
+                        if (source) check_deadline();
                         if (launch-clock::now()>std::chrono::microseconds(200))
                             std::this_thread::sleep_for(std::chrono::microseconds(50));
                     }
                     continued=true;
                     progress_deadline=next_progress_deadline();
                 }
-                if (stop()) break;
+                if (!source && stop()) break;
+                if (source) check_deadline();
                 if (!accepted) start();
+                if (source) check_deadline();
                 // START may take long enough for the stop signal to arrive.
-                if (stop()) {
+                if (!source && stop()) {
                     if (accepted) break;
                     result.unstarted=stop_unstarted(result.deadline,false);
                     if (!result.unstarted)
                         throw std::runtime_error("U230 empty TX did not acknowledge stop");
                     return result;
                 }
-                post(slot,count*4096);
-                accepted+=count;
+                post(slot,filled*4096);
+                accepted+=filled;
             }
         }
         if (clock::now()>=progress_deadline)
             throw std::system_error(ETIMEDOUT,std::generic_category(),"U230 ordered TX DMA stalled");
     }
     if (!accepted) return result;
-    if (stop_unstarted(result.deadline,true)) {
+    if (!source && stop_unstarted(result.deadline,true)) {
         result.unstarted=true;
         return result;
     }
-    const auto check_deadline=[&] {
-        if (clock::now()>=result.deadline)
-            throw std::system_error(ETIMEDOUT,std::generic_category(),"U230 ordered TX STOP deadline");
-    };
     check_deadline();
     // No REAP is a prerequisite to EOB. Its dedicated slot cannot be owned
     // by an IQ request. The same generation sees it after all accepted data.
