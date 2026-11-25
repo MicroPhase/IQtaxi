@@ -34,7 +34,7 @@ parameters:
 - id: tx_mode
   label: TX Mode
   dtype: enum
-  default: muted
+  default: rf
   options: [muted, rf]
   option_labels: [Muted, RF]
 
@@ -55,7 +55,7 @@ documentation: |-
   Port 0 is the selected channel in single-channel mode. In dual-channel
   mode, port 0 and port 1 map to the first and second physical channels.
   RX and TX on the same FPGA ID require matching channel masks and sample rates.
-  Muted mode exercises the digital TX player with the DAC set to zero.
+  TX defaults to RF. Select Muted to exercise the digital player with the DAC set to zero.
   Finite inputs should be multiples of 1020 samples per channel in single-channel
   mode or 510 in dual-channel mode. The sink submits complete packets only.
 

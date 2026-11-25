@@ -6,7 +6,7 @@
 #include <optional>
 namespace sdr { namespace driver {
 class u230_device_capabilities : public api::U230DeviceCapabilities,
-    public api::U230RxGainControl, public api::U230TxAttenuationControl {
+    public api::U230RxGainControl, public api::U230TxAttenuationControl, public api::U230GpsControl {
 public:
     explicit u230_device_capabilities(int fpga_id);
     api::U230StreamCapabilities getStreamCapabilities() override;
@@ -15,6 +15,7 @@ public:
     api::U230RfConfiguration configureRf(const api::U230RfConfiguration&) override;
     int32_t setRxGain(size_t channel, int32_t gain_db) override;
     uint32_t setTxAttenuation(size_t channel, uint32_t attenuation_mdB) override;
+    std::string readGpsRmc() override;
     api::U230TimeContext getTimeContext() override;
     uint64_t getTimeLastPps() override;
     void setTimeNow(uint64_t) override;
@@ -38,9 +39,9 @@ protected:
     // Waits must release this lock so another thread can explicitly cancel.
     std::recursive_mutex _configuration_mutex;
 private:
+    std::mutex _gps_mutex;
     uint64_t _generation = 0, _time_request_id = 0;
     uint32_t _rate = 0;
-    bool _time_rate_valid = false;
     std::optional<api::U230TimePlan> _pending_time;
 };
 }}

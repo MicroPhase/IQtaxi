@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 
+import yaml
+
 try:
     from gnuradio import gr
 except ImportError as error:
@@ -28,35 +30,31 @@ def check_tuning_transaction():
     demo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(demo)
     events = []
-    failures = {'rx': False, 'tx': False}
+    def retune(*args):
+        events.append(('tune', *args))
+
     flow = SimpleNamespace(
-        stop=lambda: events.append('stop'), wait=lambda: events.append('wait'),
-        start=lambda: events.append('start'),
-        rx=SimpleNamespace(failed=lambda: failures['rx'],
-                           retain_rf_for_retune=lambda enable: events.append(('retain', enable)),
-                           configure_idle=lambda *args: events.append(('rx', *args)),
+        rx=SimpleNamespace(configure_tuning=retune,
                            applied_sample_rate=lambda: 30720000,
                            applied_center_freq=lambda: 1849999998),
-        tx=SimpleNamespace(failed=lambda: failures['tx'],
-                           configure_idle=lambda *args: events.append(('tx', *args)),
-                           applied_center_freq=lambda: 1870000000),
+        tx=SimpleNamespace(applied_center_freq=lambda: 1870000000),
         tone=SimpleNamespace(set_sampling_freq=lambda rate: events.append(('tone', rate))),
     )
     display = lambda *args: events.append(('display', *args))
-    requested = (30720000, 1850000000, 1870000000, 24000000)
+    requested = (30720000, 1850000000, 1870000000, 24000000, 20000000)
     applied = (30720000, 1849999998, 1870000000)
     assert demo.apply_tuning(flow, *requested, display) == applied
-    assert events == [('retain', True), 'stop', 'wait', ('rx', 30720000, 1850000000, 24000000),
-                      ('tx', 30720000, 1870000000), ('tone', 30720000), 'start',
-                      ('display', *applied), ('retain', False)]
+    assert events == [('tune', *requested), ('tone', applied[0]), ('display', *applied)]
     events.clear()
-    failures['rx'] = True
+    def rejected(*args):
+        raise RuntimeError('U230 stream settlement failed')
+    flow.rx.configure_tuning = rejected
     try:
         demo.apply_tuning(flow, *requested, display)
     except RuntimeError as error:
-        assert 'settlement failed' in str(error) and events == [('retain', True), 'stop', 'wait', ('retain', False)]
+        assert 'settlement failed' in str(error) and events == []
     else:
-        raise AssertionError('applied RF settings after a failed stop')
+        raise AssertionError('updated the display after a failed RF transaction')
 
 
 check_tuning_transaction()
@@ -98,15 +96,15 @@ def check_widget_signals():
     muted = demo.install_level_controls(flow, (20,), (60,))
     assert not muted.findChildren(Qt.QDoubleSpinBox)[1].isEnabled()
 
-    def tune(_, rate, rx, tx, bandwidth, update_display):
-        calls.append((rate, rx, tx, bandwidth))
+    def tune(_, rate, rx, tx, rx_bw, tx_bw, update_display):
+        calls.append((rate, rx, tx, rx_bw, tx_bw))
         return rate, rx, tx - 2
 
     demo.apply_tuning = tune
     box = demo.install_tuning_controls(flow, 1850000000, 1860000000, 3000000,
                                        lambda *_: None, levels)
     assert not box.findChildren(Qt.QPushButton)
-    rx, tx = box.findChildren(Qt.QDoubleSpinBox)
+    rx, tx, rx_bw, tx_bw = box.findChildren(Qt.QDoubleSpinBox)
     timer = box.findChild(Qt.QTimer)
     calls.clear()
     tx.setValue(1861)
@@ -114,17 +112,30 @@ def check_widget_signals():
     assert timer.isActive() and calls == []
     timer.stop()
     timer.timeout.emit()
-    assert calls == [(30720000, 1850000000, 1862000000, 3000000)]
+    assert calls == [(30720000, 1850000000, 1862000000, 3000000, 3000000)]
     assert not timer.isActive() and tx.value() == 1861.999998
     rx.setValue(1851)
     timer.stop()
     timer.timeout.emit()
-    assert calls[-1] == (30720000, 1851000000, 1862000000, 3000000)
+    assert calls[-1] == (30720000, 1851000000, 1862000000, 3000000, 3000000)
+    rx_bw.setValue(5)
+    tx_bw.setValue(4)
+    timer.stop()
+    timer.timeout.emit()
+    assert calls[-1] == (30720000, 1851000000, 1862000000, 5000000, 4000000)
     flow.close()
     app.processEvents()
 
 
 check_widget_signals()
+
+from u230_grc_duplex_hw import write_muted_graph
+
+
+for block_name in ('iqtaxi_tx_sink', 'iqtaxi_u230_tx_sink'):
+    block = yaml.safe_load((examples / 'grc' / f'{block_name}.block.yml').read_text())
+    mode = next(parameter for parameter in block['parameters'] if parameter['id'] == 'tx_mode')
+    assert mode['default'] == 'rf' and 'muted' in mode['options'], block_name
 
 
 def compile_graph(source, output, env):
@@ -146,6 +157,9 @@ with tempfile.TemporaryDirectory() as directory:
     for name, channels, mask in [('1r1t', 1, 1), ('2r2t', 2, 3)]:
         code = compile_graph(examples / f'u230_gui_{name}.grc', output, env)
         assert 'iqtaxi.u230_rx_source' in code and 'iqtaxi.u230_tx_sink' in code
+        tx_line = next(line for line in code.splitlines() if 'self.tx = iqtaxi.u230_tx_sink(' in line)
+        mode = 'rf' if channels == 1 else 'muted'
+        assert tx_line.endswith(f', "{mode}")'), f'u230_gui_{name} must use {mode}'
         assert f'self.rx, {channels - 1}' in code and f'self.tx, {channels - 1}' in code
         snapshot = 32768
         assert code.count(f'blocks.keep_m_in_n(gr.sizeof_gr_complex, {snapshot}, {16 * snapshot}, 0)') == channels
@@ -178,9 +192,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert ('self.tx.set_attenuation_ch1(self.tx_att_ch1)' in code) == (channels == 2)
     dedicated = compile_graph(examples / 'u230_duplex.grc', output, env)
     assert 'iqtaxi.u230_rx_source(' in dedicated and ', 3000000)' in dedicated
+    tx_line = next(line for line in dedicated.splitlines() if 'self.tx = iqtaxi.u230_tx_sink(' in line)
+    assert tx_line.endswith(', "muted")'), 'u230_duplex must default to Muted'
     simple = compile_graph(examples / 'u230_gui_2r2t_simple.grc', output, env)
     assert "iqtaxi.u230_rx_source('0', samp_rate, rx_lo_freq, 3, rx_gain, rx_gain_ch1, rx_rf_bandwidth)" in simple
-    assert "iqtaxi.u230_tx_sink('0', samp_rate, tx_lo_freq, 3, tx_att, tx_att_ch1, \"muted\")" in simple
+    tx_ctor = "iqtaxi.u230_tx_sink('0', samp_rate, tx_lo_freq, 3, tx_att, tx_att_ch1, "
+    assert f'{tx_ctor}"rf")' in simple, 'u230_gui_2r2t_simple must default to RF'
+    muted_graph = output / 'u230_gui_1r1t.grc'
+    write_muted_graph(examples / muted_graph.name, muted_graph)
+    muted_code = compile_graph(muted_graph, output, env)
+    tx_line = next(line for line in muted_code.splitlines() if 'self.tx = iqtaxi.u230_tx_sink(' in line)
+    assert tx_line.endswith(', "muted")'), 'the hardware regression must explicitly mute TX'
     assert simple.count('qtgui.sink_c(') == 2
     assert 'qtgui.freq_sink_c(' not in simple and 'qtgui.time_sink_c(' not in simple
     assert 'configure_demo(' not in simple and 'self.fft_points' not in simple

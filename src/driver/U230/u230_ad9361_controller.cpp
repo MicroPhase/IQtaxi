@@ -1,5 +1,6 @@
 #include "u230_ad9361_controller.hpp"
 #include "u230_rf_path.hpp"
+#include "sdr/api/U230ControlDevice.hpp"
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -332,6 +333,53 @@ public:
         }
         return value;
     }
+    api::U230RfConfiguration tune_rf(const api::U230RfConfiguration& requested) {
+        api::U230Ad9361Options validation;
+        validation.sample_rate_hz = requested.sample_rate_hz == min_sample_rate - 1 ?
+            min_sample_rate : requested.sample_rate_hz;
+        validation.rx_lo_hz = requested.rx_lo_hz;
+        validation.tx_lo_hz = requested.tx_lo_hz;
+        validation.bandwidth_hz = requested.rx_bandwidth_hz;
+        validate(validation);
+        validation.bandwidth_hz = requested.tx_bandwidth_hz;
+        validate(validation);
+        if ((requested.rx_lo_hz | requested.tx_lo_hz) & 1)
+            throw std::invalid_argument("U230 no-OS LO uses integer 2 Hz steps");
+
+        scoped_ad9361_context scope(&context);
+        const auto before = read_rf_configuration();
+        if (requested.rx_port != before.rx_port || requested.tx_port != before.tx_port ||
+            requested.tx_enabled != before.tx_enabled || requested.rx_gain_db != before.rx_gain_db ||
+            requested.tx_attenuation_mdB != before.tx_attenuation_mdB)
+            throw api::U230StateError("use the dedicated level setters while streaming and configure RF paths while idle");
+
+        const auto rx_lo = requested.rx_lo_hz == before.rx_lo_hz ? before.rx_lo_hz :
+            expected_lo_readback(requested.rx_lo_hz, phy->clks[RX_REFCLK]);
+        const auto tx_lo = requested.tx_lo_hz == before.tx_lo_hz ? before.tx_lo_hz :
+            expected_lo_readback(requested.tx_lo_hz, phy->clks[TX_REFCLK]);
+        const auto rx_gain_band = [](uint64_t hz) { return hz <= 1300000000ULL ? 0 : hz <= 4000000000ULL ? 1 : 2; };
+        const auto calibrated_tx_lo = phy->last_tx_quad_cal_freq;
+        const auto tx_delta = tx_lo > calibrated_tx_lo ? tx_lo - calibrated_tx_lo : calibrated_tx_lo - tx_lo;
+        if (!sample_rate_matches(validation.sample_rate_hz, before.sample_rate_hz) ||
+            requested.rx_bandwidth_hz != before.rx_bandwidth_hz ||
+            requested.tx_bandwidth_hz != before.tx_bandwidth_hz ||
+            rx_gain_band(rx_lo) != rx_gain_band(before.rx_lo_hz) ||
+            (tx_lo != before.tx_lo_hz && phy->auto_cal_en && tx_delta > phy->cal_threshold_freq))
+            throw u230_rf_reconfigure_required("U230 clock or RF calibration requires settled streamers");
+
+        if (rx_lo != before.rx_lo_hz)
+            check(ad9361_set_rx_lo_freq(phy, requested.rx_lo_hz), "online RX LO");
+        if (tx_lo != before.tx_lo_hz)
+            check(ad9361_set_tx_lo_freq(phy, requested.tx_lo_hz), "online TX LO");
+        check_ready();
+        const auto actual = read_rf_configuration();
+        if (actual.rx_lo_hz != rx_lo || actual.tx_lo_hz != tx_lo ||
+            actual.rx_bandwidth_hz != requested.rx_bandwidth_hz ||
+            actual.tx_bandwidth_hz != requested.tx_bandwidth_hz ||
+            actual.sample_rate_hz != before.sample_rate_hz || actual.tx_enabled != before.tx_enabled)
+            throw std::runtime_error("online U230 tuning readback mismatch");
+        return actual;
+    }
     api::U230RfConfiguration configure_rf(const api::U230RfConfiguration& value) {
         api::U230Ad9361Options validation;
         const auto requested_rate = value.sample_rate_hz == min_sample_rate - 1 ?
@@ -487,6 +535,10 @@ api::U230RfConfiguration u230_ad9361_controller::read_rf_configuration(){
     }
 }
 api::U230RfConfiguration u230_ad9361_controller::configure_rf(const api::U230RfConfiguration& value){return impl->configure_rf(value);}
+api::U230RfConfiguration u230_ad9361_controller::tune_rf(const api::U230RfConfiguration& value)
+{
+    return impl->tune_rf(value);
+}
 uint16_t u230_ad9361_controller::rx_gain_register(size_t channel) {
     if (channel > 1) throw std::invalid_argument("U230 RX gain requires channel 0 or 1");
     return channel == 0 ? REG_RX1_MANUAL_LMT_FULL_GAIN : REG_RX2_MANUAL_LMT_FULL_GAIN;

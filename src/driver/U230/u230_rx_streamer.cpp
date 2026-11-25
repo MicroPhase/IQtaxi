@@ -7,6 +7,10 @@
 #include <limits>
 #include <utility>
 
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
+
 namespace sdr { namespace driver {
 namespace {
 constexpr size_t packet_size = 4096;
@@ -20,8 +24,10 @@ void validate_format(uint32_t format)
 }
 
 u230_rx_streamer::u230_rx_streamer(Run run, std::function<uint32_t()> rate,
-                                 bool mask2, size_t capacity)
-    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2), _queue(capacity)
+                                 bool mask2, size_t capacity,
+                                 std::shared_ptr<std::recursive_mutex> lifecycle)
+    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2), _queue(capacity),
+      _lifecycle(lifecycle ? std::move(lifecycle) : std::make_shared<std::recursive_mutex>())
 {
     if (!capacity || !_run || !_get_rate) throw std::invalid_argument("invalid U230 RX backend");
 }
@@ -61,9 +67,27 @@ void u230_rx_streamer::set_sample_format(uint32_t format)
     _format = format;
 }
 
-void u230_rx_streamer::_start()
+bool u230_rx_streamer::running() const
 {
-    std::lock_guard<std::mutex> lifecycle(_lifecycle);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
+    return _worker.joinable();
+}
+
+bool u230_rx_streamer::awaiting_timed_start() const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _active && _awaiting_timed_start;
+}
+
+void u230_rx_streamer::_start() { start(false); }
+
+void u230_rx_streamer::start_at(uint64_t tick) { start(false, tick); }
+
+void u230_rx_streamer::start_after_reconfigure() { start(true); }
+
+void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
+{
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     std::unique_lock<std::mutex> lock(_mutex);
     require_idle();
     const auto rate = _get_rate();
@@ -72,18 +96,24 @@ void u230_rx_streamer::_start()
     options.packet_count = 0;
     options.channel_mask = _mask;
     options.sample_rate_hz = rate;
+    options.timed_start = tick.has_value();
+    options.start_tick = tick.value_or(0);
     _head = _size = _offset = 0;
-    _gap = _armed = false;
+    _gap = discontinuity;
+    _armed = false;
+    _awaiting_timed_start = options.timed_start;
     _stop_requested = false;
     _error = nullptr;
     _rate = rate;
+    _timebase = {};
     ++_generation;
     _worker = std::thread([this, options] {
         try {
             _run(options, [this] { return _stop_requested.load(); },
                  [this](const uint8_t* data, size_t bytes) { enqueue(data, bytes); },
-                 [this] {
+                 [this](api::U230RxTimebase timebase) {
                      std::lock_guard<std::mutex> lock(_mutex);
+                     _timebase = timebase;
                      _armed = true;
                      _changed.notify_all();
                  });
@@ -112,7 +142,7 @@ void u230_rx_streamer::_start()
 
 void u230_rx_streamer::_stop()
 {
-    std::lock_guard<std::mutex> lifecycle(_lifecycle);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     std::unique_lock<std::mutex> lock(_mutex);
     if (!_worker.joinable()) return;
     _active = false;
@@ -130,21 +160,41 @@ void u230_rx_streamer::_stop()
 void u230_rx_streamer::enqueue(const uint8_t* data, size_t bytes)
 {
     if (bytes % packet_size) throw std::runtime_error("U230 RX got a partial IQ packet");
-    std::lock_guard<std::mutex> lock(_mutex);
-    if (_stop_requested) return;
-    const auto count = std::min(bytes / packet_size, _queue.size() - _size);
-    for (size_t index = 0; index < count; ++index) {
-        auto& packet = _queue[(_head + _size) % _queue.size()];
-        std::memcpy(packet.bytes.data(), data + index * packet_size, packet_size);
-        packet.gap = std::exchange(_gap, false);
-        ++_size;
+    const auto packets = bytes / packet_size;
+    std::unique_lock<std::mutex> lock(_mutex);
+    for (size_t copied = 0; copied < packets && !_stop_requested;) {
+        const auto count = std::min(packets - copied, _queue.size() - _size);
+        if (!count) {
+            _gap = true;
+            break;
+        }
+        size_t tail = (_head + _size) % _queue.size();
+        const bool gap = _gap;
+
+        // The DMA worker is the sole producer. Readers only access published
+        // slots, and moving the head leaves the unpublished tail unchanged.
+        // STOP joins this worker before a new session can reuse the queue.
+        lock.unlock();
+        for (size_t index = 0; index < count; ++index) {
+            auto& packet = _queue[tail];
+            std::memcpy(packet.bytes.data(), data + (copied + index) * packet_size, packet_size);
+            packet.gap = gap && index == 0;
+            if (++tail == _queue.size()) tail = 0;
+        }
+        lock.lock();
+        if (_stop_requested) break;
+
+        _size += count;
+        _awaiting_timed_start = false;
+        _gap = false;
+        copied += count;
+        _changed.notify_all();
     }
-    _gap = _gap || count != bytes / packet_size;
-    if (count) _changed.notify_all();
 }
 
 size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint64_t& tick,
-                            long timeout, uint32_t* rate, const uint32_t* requested_format)
+                            long timeout, uint32_t* rate, const uint32_t* requested_format,
+                            api::U230RxMetadata* metadata, bool one_packet)
 {
     using namespace std::chrono;
     flags = 0;
@@ -174,13 +224,42 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
     if (rate) *rate = _rate;
     const size_t mtu = 1020 / active_channels;
     count = std::min(count, size_t(4096)); // Bound mutex hold time against the DMA consumer.
+    if (metadata) {
+        *metadata = {tick, _rate, _timebase, generation};
+        if (one_packet) {
+            metadata->fragment_offset = _offset;
+            count = std::min(count, mtu - _offset);
+            metadata->more_fragments = count < mtu - _offset;
+        }
+    }
     size_t produced = 0;
     while (_size && produced < count && !_queue[_head].gap) {
         const auto take = std::min(mtu - _offset, count - produced);
         const auto* payload = _queue[_head].bytes.data() + 16;
+        size_t converted = 0;
+#ifdef __SSE2__
+        if (active_channels == 2 && format == MICRORF_FORMAT_FLOAT32) {
+            const auto scale = _mm_set1_ps(1.0f / rx_full_scale);
+            auto* output0 = static_cast<uint8_t*>(buffs[0]) + produced * 8;
+            auto* output1 = static_cast<uint8_t*>(buffs[1]) + produced * 8;
+            for (; converted + 1 < take; converted += 2) {
+                // Two time instants with I0/Q0/I1/Q1 packed as little-endian s16.
+                const auto* input = payload + (_offset + converted) * 8;
+                __m128i samples;
+                std::memcpy(&samples, input, sizeof(samples));
+                const auto sign = _mm_srai_epi16(samples, 15);
+                const auto time0 = _mm_cvtepi32_ps(_mm_unpacklo_epi16(samples, sign));
+                const auto time1 = _mm_cvtepi32_ps(_mm_unpackhi_epi16(samples, sign));
+                const auto lane0 = _mm_mul_ps(_mm_movelh_ps(time0, time1), scale);
+                const auto lane1 = _mm_mul_ps(_mm_movehl_ps(time1, time0), scale);
+                std::memcpy(output0 + converted * 8, &lane0, sizeof(lane0));
+                std::memcpy(output1 + converted * 8, &lane1, sizeof(lane1));
+            }
+        }
+#endif
         for (unsigned c = 0; c < active_channels; ++c) {
             auto* output = static_cast<uint8_t*>(buffs[c]);
-            for (size_t n = 0; n < take; ++n) {
+            for (size_t n = converted; n < take; ++n) {
                 int16_t i, q;
                 u230::decode_sc16(payload + 4 * ((_offset + n) * active_channels + c), false, i, q);
                 const auto out = produced + n;
@@ -202,6 +281,14 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
         }
     }
     return produced;
+}
+
+size_t u230_rx_streamer::recv_with_metadata(void* const* buffs, size_t count, int& flags,
+                                           api::U230RxMetadata& metadata, long timeout, bool one_packet)
+{
+    metadata = {};
+    uint64_t tick = 0;
+    return read(buffs, count, flags, tick, timeout, nullptr, nullptr, &metadata, one_packet);
 }
 
 size_t u230_rx_streamer::recv_from_fifo_ticks(void* const* buffs, size_t count, int& flags,

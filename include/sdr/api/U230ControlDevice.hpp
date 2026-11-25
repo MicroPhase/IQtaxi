@@ -4,12 +4,14 @@
 #include <cstdint>
 #include "U230Ad9361.hpp"
 #include "U230RxStream.hpp"
+#include "U230RxStreamer.hpp"
 #include "U230TxStream.hpp"
 #include "U230Time.hpp"
 #include "U230Reference.hpp"
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 #include <string>
@@ -53,6 +55,15 @@ struct U230DmaRingStatus {
     bool dma_settled = false;
 };
 
+enum class U230FlashRead : uint8_t { Jedec = 1, Sfdp, Address24, Address32 };
+
+struct U230FlashRegion { uint32_t start = 0, limit = 0; }; // Exclusive limit.
+struct U230GpsUart {
+    std::vector<uint8_t> bytes;
+    bool overflow = false, framing_error = false;
+    std::optional<uint32_t> pins; // bit 0 UART line, bit 1 RESET_N level or drive command.
+};
+
 class U230ControlDevice {
 public:
     explicit U230ControlDevice(int fpga_id = 0);
@@ -81,10 +92,12 @@ public:
     // Exclusive while idle. Disables BIST/loopback, selects real ADC and
     // DMA/zero DAC sources, sets ports/manual gain/attenuation and verifies reads.
     U230RfStreamReport configureRfStream(const U230RfStreamOptions& options = {});
-    // Applied/read back through the existing no-OS context. No hot tuning;
-    // configure requires idle healthy IQ, drained queues and no armed PPS load.
+    // Small LO changes can be applied to healthy active streams. Rate changes
+    // and recalibration require drained queues and no armed PPS load.
     U230RfConfiguration getRfConfiguration();
     U230RfConfiguration configureRf(const U230RfConfiguration&);
+    // Keep the active-stream restrictions even during public TX prefill.
+    U230RfConfiguration tuneRfWithActiveStream(const U230RfConfiguration&);
     // Single-channel manual gain update; does not restart a healthy IQ stream.
     int32_t setRxGain(size_t channel, int32_t gain_db);
     uint32_t setTxAttenuation(size_t channel, uint32_t attenuation_mdB);
@@ -117,6 +130,11 @@ public:
                                             std::chrono::milliseconds stop_timeout,
                                             const U230RxPacketConsumer& consume,
                                             const std::function<void()>& on_armed);
+    // Like receiveRxUntilStopped, with the timebase captured in the same
+    // control transaction as ARM. The callback runs after the source ACK.
+    U230RxStreamReport receiveRxUntilStoppedWithTimebase(const U230RxStreamOptions& options,
+        const std::function<bool()>& should_stop, std::chrono::milliseconds stop_timeout,
+        const U230RxPacketConsumer& consume, const std::function<void(U230RxTimebase)>& on_armed);
     // Timed finite continuous TX; can run concurrently with receiveRxStream.
     // Before calling, select ADI DAC user source and configure RF sample rate.
     // first_tick schedules the link-domain DAC USER boundary (not RF antenna
@@ -147,6 +165,7 @@ public:
     // Snapshot is legal during streaming; mutations require both directions
     // stopped, drained and flushed. Selection defaults to Disabled after reset.
     U230TimeSnapshot getTimeSnapshot();
+    U230TimeSnapshot getTimeSnapshotWithRate(bool& rate_valid);
     uint64_t getTimeNow();
     uint64_t getTimeLastPps(); // throws until selected source has an event
     void setTimeNow(uint64_t tick);
@@ -161,6 +180,9 @@ public:
     std::vector<U230PpsSource> getTimeSources();
     U230ClockSource getClockSource();
     U230PpsSource getTimeSource();
+    // While idle, select the reference and reload the current device tick
+    // into the new epoch. Keeps the PPS source and returns the reference
+    // generation. Use getReferenceStatus() to check lock separately.
     uint32_t setClockSource(U230ClockSource source);
     void setTimeSource(U230PpsSource source);
     uint32_t setSyncSource(const U230ReferenceConfig& config, U230PpsSource time_source);
@@ -176,6 +198,14 @@ public:
     void poke(uint32_t byte_address, uint32_t value);
     uint8_t readSpi8(uint16_t address);
     void writeSpi8(uint16_t address, uint8_t value);
+    // Read up to 4096 bytes through maintenance DMA channel 2 (board CSR ABI 3).
+    std::vector<uint8_t> readFlash(U230FlashRead operation, uint32_t address, uint32_t length);
+
+    U230FlashRegion getFlashWriteRegion();
+    // Erases affected sectors, pads the final sector with FF and verifies every byte.
+    void programFlash(uint32_t address, const std::vector<uint8_t>& image);
+    U230GpsUart readGpsUart(size_t max_bytes = 64, bool clear_errors = false);
+
     uint32_t readAxi32(uint32_t byte_address);
     void writeAxi32(uint32_t byte_address, uint32_t value);
 

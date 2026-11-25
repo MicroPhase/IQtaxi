@@ -260,7 +260,7 @@ blocks:
     samples_per_packet: '1024'
     start_delay_ms: '0'
     timed: 'False'
-    tx_mode: muted
+    tx_mode: rf
   states:
     bus_sink: false
     bus_source: false

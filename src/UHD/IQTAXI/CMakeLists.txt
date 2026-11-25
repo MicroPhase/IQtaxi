@@ -46,6 +46,9 @@ elseif(NOT ENABLE_WIN)
     enable_testing()
 
     add_library(IQTaxiUHD SHARED iqtaxi_impl.cpp iqtaxi_io_impl.cpp)
+    if(ENABLE_U230_PCIE AND TARGET sdr_driver)
+        target_sources(IQTaxiUHD PRIVATE u230_uhd.cpp)
+    endif()
 
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
@@ -133,6 +136,14 @@ elseif(NOT ENABLE_WIN)
         ${Boost_LIBRARIES}
         ${IQTAXI_UHD_DRIVER_LIBS}
     )
+
+    if(ENABLE_U230_PCIE AND TARGET sdr_driver)
+        find_package(Threads REQUIRED)
+        add_executable(u230_uhd_smoke EXCLUDE_FROM_ALL ../../../tests/u230_uhd_smoke.cpp)
+        target_include_directories(u230_uhd_smoke PRIVATE ${UHD_INCLUDE_DIRS})
+        target_link_libraries(u230_uhd_smoke PRIVATE ${UHD_LIBRARIES} Threads::Threads)
+        add_dependencies(u230_uhd_smoke IQTaxiUHD)
+    endif()
 
     # Keep the UHD module and its ABI-coupled IQTAXI runtime libraries under
     # the same CMAKE_INSTALL_PREFIX.  A normal `sudo make install` then updates

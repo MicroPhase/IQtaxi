@@ -57,7 +57,7 @@ parameters:
 - id: tx_mode
   label: U230 TX Mode
   dtype: enum
-  default: muted
+  default: rf
   options: [muted, rf]
   option_labels: [Muted, RF]
   hide: ${ 'none' if device == '"U230_PCIE"' else 'all' }
@@ -92,8 +92,8 @@ documentation: |-
   match when both blocks use the same M300 because channel_enable is shared.
 
   For U230 (PCIe), use FPGA ID 0. Match the RX sample rate and channel
-  count, and set RF parameters before starting. TX defaults to Muted;
-  continuous TX only, without timed bursts. Finite inputs must align to
+  count, and set RF parameters before starting. U230 TX defaults to RF;
+  select Muted for DAC-zero testing. Continuous TX only, without timed bursts. Finite inputs must align to
   1020 samples per channel for 1T or 510 for 2T.
 
 file_format: 1

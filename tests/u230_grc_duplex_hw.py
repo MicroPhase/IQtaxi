@@ -11,6 +11,22 @@ import time
 
 from gnuradio import gr
 from PyQt5 import Qt
+import yaml
+
+
+def write_muted_graph(source, destination):
+    graph = yaml.safe_load(source.read_text())
+    sinks = [block for block in graph['blocks'] if block['name'] == 'tx']
+    if len(sinks) != 1:
+        raise RuntimeError('expected exactly one TX block named tx')
+    sink = sinks[0]
+    params = sink['parameters']
+    if sink['id'] != 'iqtaxi_u230_tx_sink' and not (
+        sink['id'] == 'iqtaxi_tx_sink' and params.get('device') == '"U230_PCIE"'
+    ):
+        raise RuntimeError('expected a U230 TX sink for muted regression')
+    params['tx_mode'] = 'muted'
+    destination.write_text(yaml.safe_dump(graph, sort_keys=False))
 
 
 def load_graph(directory, channels):
@@ -19,7 +35,9 @@ def load_graph(directory, channels):
     stock = gr.prefs().get_string('grc', 'global_blocks_path', '')
     stock = stock or str(Path(gr.prefix()) / 'share' / 'gnuradio' / 'grc' / 'blocks')
     env = dict(os.environ, GR_CONF_GRC_GLOBAL_BLOCKS_PATH=f'{stock}:{examples / "grc"}')
-    subprocess.run(['grcc', '-o', directory, str(examples / f'{name}.grc')], env=env, check=True)
+    source = Path(directory) / f'{name}.grc'
+    write_muted_graph(examples / source.name, source)
+    subprocess.run(['grcc', '-o', directory, str(source)], env=env, check=True)
     spec = importlib.util.spec_from_file_location(name, Path(directory) / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -75,6 +93,8 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         graph = load_graph(directory, args.channels)
         flow = graph(samp_rate=args.rate, lo_freq=1_860_000_000, rx_rf_bandwidth=args.bandwidth)
+        if flow.tx.rf_enabled():
+            raise RuntimeError('muted regression must not enable RF TX')
         if 'SoapySDR' in sys.modules or 'iqtaxi_u230' in sys.modules:
             raise RuntimeError('flowgraph is not using the native IQTAXI path')
         flow.show()

@@ -7,6 +7,9 @@
 namespace sdr { namespace driver {
 
 // One control session and optional capabilities; stream adapters are separate.
+class u230_rx_streamer;
+class u230_tx_streamer;
+
 class u230_device_impl final : public api::Device, public u230_device_capabilities {
 public:
     explicit u230_device_impl(const std::string& address);
@@ -24,6 +27,7 @@ public:
     void set_channel_enable(uint32_t mask) override;
     uint32_t getSampleRate() override;
     void setSampleRate(double rate) override;
+    api::U230RfConfiguration configureRf(const api::U230RfConfiguration&) override;
     void set_rx_freq(uint64_t frequency, size_t channel) override;
     void set_tx_freq(uint64_t frequency, size_t channel) override;
     uint64_t get_rx_freq(size_t channel) override;
@@ -35,8 +39,9 @@ public:
     void set_dma_mode(uint32_t mode) override;
 
 private:
-    std::weak_ptr<api::rx_streamer> _rx_stream;
-    std::weak_ptr<api::tx_streamer> _tx_stream;
+    std::weak_ptr<u230_rx_streamer> _rx_stream;
+    std::weak_ptr<u230_tx_streamer> _tx_stream;
+    const std::shared_ptr<std::recursive_mutex> _stream_lifecycle = std::make_shared<std::recursive_mutex>();
     const int _fpga_id;
     const std::string _address;
 };

@@ -138,6 +138,14 @@ try {
     check(stalled.send(buffers, 510, tick, MICRORF_FORMAT_FLOAT32) == 510, "reopen write failed");
     stalled.set_stream_tx_stop();
     check(stalled.playback_report().packets == 1, "reopen reused old TX packets");
+    stalled.start_after_reconfigure();
+    check(stalled.send(buffers, 510, tick, MICRORF_FORMAT_FLOAT32) == 510, "reconfigured write failed");
+    stalled.set_stream_tx_stop();
+    check(stalled.playback_report().samples_per_channel == 510 && stalled.total_played_samples() == 1020,
+          "RF reconfiguration did not preserve a separate cumulative playback count");
+    stalled.set_stream_tx_start();
+    stalled.set_stream_tx_stop();
+    check(stalled.total_played_samples() == 0, "explicit TX START retained previous playback count");
     std::cout << "U230 native TX packet streamer checks passed\n";
     return 0;
 } catch (const std::exception& e) {

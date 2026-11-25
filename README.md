@@ -71,6 +71,8 @@ sudo make -C build install
 GNU Radio/gr-osmosdr 可能在创建 RX streamer 时崩溃。已有构建目录若曾
 使用其他安装前缀，请先重新运行上面的 `cmake -S ...` 配置命令。
 
+U230 使用同一个 UHD 模块的独立 `type=u230,addr=0` 入口。配置、工作区启动和静音验证见 [U230 UHD](docs/U230_UHD.md)。
+
 ## E100 sample rates
 
 E100 上位机驱动与当前 legacy-rate 下位机一致，支持以下 10 档采样率：

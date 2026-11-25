@@ -1,6 +1,7 @@
 #include "sdr/api/U230ControlDevice.hpp"
 #include <v3pcie.h>
 #include "../src/driver/U230/u230_iq_protocol.hpp"
+#include "../src/driver/U230/u230_gps_rmc.hpp"
 
 #include <array>
 #include <cerrno>
@@ -53,20 +54,37 @@ struct Boundary {
     bool h2c_throw = false, c2h_throw = false, overlap_probe = false;
     unsigned c2h_calls = 0, closes = 0, opens = 0, in_flight = 0, max_in_flight = 0;
     int selected_id = -1;
+    std::array<unsigned, 4> flash_request{};
+    unsigned flash_h2c = 0;
+    unsigned flash_c2h = 0;
+    unsigned flash_status = 0;
+    bool flash_bad_seq = false;
+    bool flash_program_profile = false, flash_fail_verify = false;
+    std::array<uint8_t, 8192> flash_data{};
+    unsigned flash_erases = 0, flash_programs = 0;
     std::array<uint8_t,131072> mapped{},tx_mapped{};unsigned iq_calls=0;bool iq_timeout=false;
     unsigned stream_packets=0,tx_packets=0;bool tx_fault=false,tx_queue_available=false;
     std::vector<std::vector<uint8_t>> tx_memory;
     std::deque<std::pair<unsigned,unsigned>> tx_pending;
-    bool tx_cancel_enabled=false,tx_cancel_timeout=false,tx_cancel_settled=false;
+    bool tx_cancel_enabled=false,tx_cancel_settled=false;
+    unsigned tx_cancel_timeouts=0,tx_generation=41;
+    std::function<void(fpga_rx_ring_req&)> tx_cancel_terminal;
     std::vector<unsigned> tx_cleanup_trace;
     uint64_t tx_first=0;
     std::vector<std::vector<uint8_t>> ring_memory;
     std::deque<std::pair<unsigned,unsigned>> ring_pending;
     void reset(uint32_t capabilities = 0xf)
     {
-        tx_cancel_enabled=tx_cancel_timeout=tx_cancel_settled=false;
+        tx_cancel_enabled=tx_cancel_settled=false;
+        tx_cancel_timeouts=0;
+        tx_generation=41;
+        tx_cancel_terminal={};
         tx_cleanup_trace.clear();
         tx_queue_available=false;tx_memory.clear();tx_pending.clear();tx_fault=false;iq_calls=0;iq_timeout=false;tx_packets=0;tx_first=0;ring_memory.clear();ring_pending.clear();
+        flash_request = {}; flash_h2c = flash_c2h = flash_status = 0; flash_bad_seq = false;
+        flash_program_profile = flash_fail_verify = false;
+        flash_erases = flash_programs = 0;
+        flash_data.fill(0xff);
         requests.clear(); pending.clear(); registers.clear(); alter = {}; before_iq={}; caps = capabilities;
         h2c_result = c2h_result = 8; h2c_throw = c2h_throw = overlap_probe = false;
         c2h_calls = closes = opens = in_flight = max_in_flight = 0; selected_id = -1;
@@ -88,6 +106,79 @@ void expect_closed(Device& device)
     throws([&] { device.peek(0); }, "poisoned session accepted a request");
     check(boundary.requests.size() == before && boundary.c2h_calls == reads,
           "poisoned session issued DMA");
+}
+void test_flash_dma_channel()
+{
+    using Read = sdr::api::U230FlashRead;
+    boundary.reset();
+    Device device(test_id);
+    throws<std::system_error>([&] { device.readFlash(Read::Jedec, 0, 3); }, "old bit enabled CH2");
+    check(boundary.flash_h2c == 0, "old bit received Flash DMA");
+    boundary.registers[key(0x20, 0x44a20400)] = 3;
+    const auto bytes = device.readFlash(Read::Address32, 0x1000000, 19);
+    check(bytes.size() == 19 && bytes.at(0) == 0xa1 && bytes.at(1) == 0xb2 &&
+          bytes.at(2) == 0xc3 && bytes.at(18) == 0xc3, "CH2 Flash byte order or tail");
+    check(boundary.flash_request[0] == 0x04014655 && boundary.flash_request[1] != 0 &&
+          boundary.flash_request[2] == 0x1000000 && boundary.flash_request[3] == 19,
+          "CH2 Flash request layout");
+    throws<std::invalid_argument>([&] { device.readFlash(Read::Address24, 0xffffff, 2); },
+                                  "out-of-range read accepted");
+    check(boundary.flash_h2c == 1 && boundary.flash_c2h == 1, "invalid address issued CH2 DMA");
+    boundary.flash_status = 3;
+    throws([&] { device.readFlash(Read::Jedec, 0, 3); }, "not-ready status accepted");
+    boundary.flash_status = 0;
+    check(device.readFlash(Read::Jedec, 0, 3).size() == 3, "remote rejection blocked a later read");
+    boundary.flash_bad_seq = true;
+    throws([&] { device.readFlash(Read::Jedec, 0, 3); }, "mismatched reply accepted");
+    const auto submitted = boundary.flash_h2c;
+    throws([&] { device.readFlash(Read::Jedec, 0, 3); }, "uncertain CH2 transfer was reused");
+    check(boundary.flash_h2c == submitted, "uncertain CH2 session submitted DMA");
+    check(device.peek(0) == 0x30333255, "CH2 error affected CH0");
+}
+void test_flash_update_and_gps()
+{
+    boundary.reset();
+    boundary.registers[key(0x20, 0x44a20400)] = 4;
+    boundary.registers[key(0x20, 0x44a20404)] = 2;
+    boundary.registers[key(0x20, 0x44a20408)] = 0x124;
+    boundary.registers[key(0x20, 0x44a2040c)] = 3;
+    Device device(test_id);
+    const auto gps = device.readGpsUart(2);
+    check(gps.bytes == std::vector<uint8_t>{'$','$'} && gps.overflow && !gps.framing_error &&
+          gps.pins == 3, "GPS UART bytes or status mismatch");
+    const std::string rmc = "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A";
+    check(sdr::driver::u230::valid_rmc(rmc) && !sdr::driver::u230::valid_rmc(rmc + "0") &&
+          !sdr::driver::u230::valid_rmc(rmc.substr(0, rmc.size() - 1) + "B"), "GPS RMC checksum validation");
+    boundary.flash_program_profile = true;
+    const auto region = device.getFlashWriteRegion();
+    check(region.start == 0x1001000 && region.limit == 0x1003000, "write region wire layout");
+    throws<std::invalid_argument>([&] { device.programFlash(0x1002000, std::vector<uint8_t>(4097)); },
+                                 "old data outside write region could be erased");
+    check(boundary.flash_erases == 0 && boundary.flash_programs == 0, "range check triggered mutation");
+    std::vector<uint8_t> image(257);
+    boundary.registers[key(0x20, 0x44a20000)] = 2;
+    boundary.registers[key(0x20, 0x44a20008)] = 0x11;
+    throws<sdr::api::U230StateError>([&] { device.programFlash(region.start, image); },
+                                  "unsettled RX stream allowed Flash mutation");
+    boundary.registers[key(0x20, 0x44a20008)] = 0;
+    for (unsigned i = 0; i < image.size(); ++i) image[i] = uint8_t(i ^ 0x34);
+    device.programFlash(region.start, image);
+    check(boundary.flash_erases == 0 && boundary.flash_programs == 2 &&
+          std::equal(image.begin(), image.end(), boundary.flash_data.begin()) &&
+          boundary.flash_data[257] == 0xff, "programmed image, byte order or final sector padding mismatch");
+    device.programFlash(region.start, image);
+    check(boundary.flash_erases == 0 && boundary.flash_programs == 2, "matching image was rewritten");
+    const std::vector<uint8_t> blank(4096, 0xff);
+    device.programFlash(region.start, blank);
+    check(boundary.flash_erases == 1 && boundary.flash_programs == 2 &&
+          std::equal(blank.begin(), blank.end(), boundary.flash_data.begin()),
+          "restoring an occupied sector to erased state issued page programs or left data");
+    boundary.flash_fail_verify = true;
+    throws([&] { device.programFlash(region.start + 4096, image); }, "bad readback reported success");
+    const auto mutations = boundary.flash_programs;
+    throws([&] { device.programFlash(region.start, image); }, "failed verify accepted another mutation");
+    check(mutations == boundary.flash_programs && device.peek(0) == 0x30333255,
+          "Flash failure escaped CH2");
 }
 void test_local_and_identity()
 {
@@ -423,24 +514,28 @@ void test_tx_timeout_ownership()
 }
 
 #ifdef IQTAXI_HAS_U230_CANCEL
+void prepare_ordered_tx_cleanup()
+{
+    prepare_tx();
+    boundary.registers[key(0x20,0x44a20100)]=2;
+    boundary.registers[key(0x20,0x44a20104)]=0x6f;
+    boundary.tx_queue_available=boundary.tx_cancel_enabled=true;
+    const auto normal=boundary.alter;
+    boundary.alter=[normal](Packet& p){
+        normal(p);
+        const auto& req=boundary.requests.back();
+        if(req[5]!=0x20 || req[6]!=2 || word(req,12)!=0x44a2013c)return;
+        const auto op=word(req,16);
+        boundary.tx_cleanup_trace.push_back(op);
+        if(op==2 || op==8)boundary.registers[key(0x20,0x44a20108)]=0x21;
+    };
+}
+
 void test_ordered_tx_cleanup_settlement()
 {
     for (bool timeout : {true,false}) {
-        boundary.reset();Device d(test_id);prepare_tx();
-        auto& regs=boundary.registers;
-        regs[key(0x20,0x44a20100)]=2;
-        regs[key(0x20,0x44a20104)]=0x6f;
-        boundary.tx_queue_available=boundary.tx_cancel_enabled=true;
-        boundary.tx_cancel_timeout=timeout;
-        const auto normal=boundary.alter;
-        boundary.alter=[&](Packet& p){
-            normal(p);
-            const auto& req=boundary.requests.back();
-            if(req[5]!=0x20 || req[6]!=2 || word(req,12)!=0x44a2013c)return;
-            const auto op=word(req,16);
-            boundary.tx_cleanup_trace.push_back(op);
-            if(op==2)regs[key(0x20,0x44a20108)]=0x21;
-        };
+        boundary.reset();Device d(test_id);prepare_ordered_tx_cleanup();
+        boundary.tx_cancel_timeouts=timeout ? 1 : 0;
         sdr::api::U230TxStreamOptions o;o.packet_count=0;o.packets_per_dma=1;o.queue_depth=2;
         const auto produce=[](uint8_t* p,size_t size,uint64_t){std::memset(p,0,size);};
         const auto fail=[&]{
@@ -467,6 +562,66 @@ void test_ordered_tx_cleanup_settlement()
         }
         check(d.peek(0)==0x30333255,"DMA failure lost control access");
     }
+}
+
+void test_ordered_tx_cleanup_rejects_bad_terminal()
+{
+    using Completion = fpga_rx_ring_req;
+    using Mutate = void(*)(Completion&);
+    struct Case { const char* description; Mutate mutate; };
+    const Case cases[] = {
+        {"terminal for a slot that was never submitted", [](Completion& r) { r.slot=1; }},
+        {"short successful terminal", [](Completion& r) { r.error=0; r.length_dw=1023; }},
+        {"cancelled terminal longer than the request", [](Completion& r) { r.length_dw=1025; }},
+    };
+    for (const auto& test : cases) {
+        boundary.reset(); Device d(test_id); prepare_ordered_tx_cleanup();
+        boundary.tx_cancel_terminal=test.mutate;
+        sdr::api::U230TxStreamOptions options;
+        options.packet_count=0;
+        options.packets_per_dma=1;
+        options.queue_depth=2;
+        const auto produce=[](uint8_t* p,size_t size,uint64_t){ std::memset(p,0,size); };
+        const auto fail_after_submit=[] {
+            if (!boundary.tx_pending.empty()) throw std::logic_error("injected after SUBMIT");
+            return false;
+        };
+        const auto deadline=std::chrono::milliseconds(100);
+        throws<sdr::api::U230StateError>([&]{ d.transmitTxUntilStopped(options,fail_after_submit,deadline,produce); },
+                                       test.description);
+        check(boundary.tx_cleanup_trace==std::vector<unsigned>({7,6,1,6,2,100,101}),
+              "invalid terminal allowed CLOSE or FLUSH");
+        check(boundary.tx_memory.size()==2,"invalid terminal released DMA mappings");
+        const auto requests=boundary.requests.size();
+        throws<sdr::api::U230StateError>([&]{ d.transmitTxUntilStopped(options,[]{return true;},deadline,produce); },
+                                       "invalid terminal allowed a new TX session");
+        check(boundary.requests.size()==requests,"faulted TX issued another hardware command");
+    }
+}
+
+void test_ordered_tx_cleanup_timeout_retries_same_generation()
+{
+    boundary.reset(); Device d(test_id); prepare_ordered_tx_cleanup();
+    boundary.tx_cancel_timeouts=1;
+    sdr::api::U230TxStreamOptions options;
+    options.packet_count=0;
+    options.packets_per_dma=1;
+    options.queue_depth=2;
+    const auto produce=[](uint8_t* p,size_t size,uint64_t){ std::memset(p,0,size); };
+    const auto deadline=std::chrono::milliseconds(100);
+    try {
+        d.transmitTxUntilStopped(options,[]{ return !boundary.tx_pending.empty(); },deadline,produce);
+        throw std::runtime_error("STOP hid the settlement timeout");
+    } catch (const std::system_error& error) {
+        check(error.code().value()==ETIMEDOUT,"STOP reported the wrong settlement error");
+    }
+    check(boundary.tx_cleanup_trace==std::vector<unsigned>({7,6,1,8,6,100,6,100,101,102,7}),
+          "timeout cleanup did not settle and reap before closing and flushing");
+    check(boundary.tx_generation==42 && boundary.tx_pending.empty() && boundary.tx_memory.empty(),
+          "timeout cleanup did not release the original generation");
+    const auto report=d.transmitTxUntilStopped(options,[]{return true;},deadline,produce);
+    check(boundary.tx_generation==43 && report.packets==0 && boundary.tx_memory.empty(),
+          "settled TX could not open a new generation");
 }
 #endif
 
@@ -713,6 +868,27 @@ extern "C" void fpga_close(fpga_t* fpga)
 extern "C" int fpga_bl_h2c_ch(fpga_t* fpga, unsigned channel, unsigned int* data, unsigned count, long long timeout)
 {
     std::unique_lock<std::mutex> lock(boundary.mutex);
+    if (channel == 2) {
+        const unsigned op = data[0] >> 24;
+        check(fpga && count == (op == 0x11 ? 68 : 4) && timeout > 0, "wrong Flash H2C length");
+        std::copy_n(data, 4, boundary.flash_request.begin());
+        ++boundary.flash_h2c;
+        if (op == 0x10 || op == 0x11) {
+            check(boundary.flash_program_profile && data[2] >= 0x1001000 && data[2] < 0x1003000,
+                  "mutation outside mock Flash write region");
+            const auto offset = data[2] - 0x1001000;
+            if (op == 0x10) {
+                std::fill_n(boundary.flash_data.begin() + offset, 4096, 0xff);
+                ++boundary.flash_erases;
+            } else {
+                for (unsigned i = 0; i < 256; ++i)
+                    boundary.flash_data[offset+i] &= uint8_t(data[4 + i/4] >> (8 * (i%4)));
+                ++boundary.flash_programs;
+                if (boundary.flash_fail_verify) boundary.flash_data[offset] ^= 1;
+            }
+        }
+        return count;
+    }
     check(fpga && channel == 0 && count == 8 && timeout > 0, "wrong H2C ABI");
     Packet request{}; std::memcpy(request.data(), data, 32);
     check(request[0] == 'U' && request[1] == '2' && request[2] == '3' && request[3] == 'C' && request[4] == 1, "bad request header");
@@ -728,6 +904,45 @@ extern "C" int fpga_bl_h2c_ch(fpga_t* fpga, unsigned channel, unsigned int* data
 extern "C" int fpga_bl_c2h_ch(fpga_t* fpga, unsigned channel, unsigned int* data, unsigned count, long long timeout)
 {
     std::lock_guard<std::mutex> lock(boundary.mutex);
+    if (channel == 2) {
+        const unsigned op = boundary.flash_request[0] >> 24;
+        check(fpga && count == (op >= 0x10 ? 4 : 1028) && timeout > 0, "wrong Flash C2H length");
+        ++boundary.flash_c2h;
+        std::fill_n(data, count, 0xd4c3b2a1);
+        data[0] = 0x00014655 | (boundary.flash_status << 24);
+        data[1] = boundary.flash_request[1] ^ unsigned(boundary.flash_bad_seq);
+        data[2] = boundary.flash_request[2];
+        data[3] = boundary.flash_status ? 0 : boundary.flash_request[3];
+        if (boundary.flash_program_profile) {
+            if (op == 0x12) {
+                data[2] = 0x1001000;
+                data[3] = 0x1003000;
+            } else if (op == 1) {
+                data[4] = 0x001920c2;
+            } else if (op == 2) {
+                // Write-profile SFDP fields from the 32 MiB device on the board.
+                std::fill_n(data + 4, 128, 0xffffffff);
+                data[4] = 0x50444653;
+                data[5] = 0xff010106;
+                data[6] = 0x10010600;
+                data[7] = 0xff000030;
+                data[8] = 0x02010084;
+                data[9] = 0xff0000c0;
+                data[17] = 0x0fffffff;
+                data[23] = 0x520f200c;
+                data[26] = 0xdb039f82;
+                data[52] = 0xffff8f7f;
+                data[53] = 0xffdc5c21;
+            } else if (op == 4) {
+                const auto offset = data[2] - 0x1001000;
+                check(offset + 4096 <= boundary.flash_data.size(), "bad verification address");
+                std::fill_n(data + 4, 1024, 0);
+                for (unsigned i = 0; i < 4096; ++i)
+                    data[4+i/4] |= uint32_t(boundary.flash_data[offset+i]) << (8*(i%4));
+            }
+        }
+        return count;
+    }
     check(fpga && channel == 0 && count == 8 && timeout > 0, "wrong C2H ABI");
     ++boundary.c2h_calls;
     check(!boundary.pending.empty(), "C2H without H2C");
@@ -828,6 +1043,8 @@ int main()
     };
     run("cancel_compatibility",test_cancel_compatibility);
     run("local_and_identity", test_local_and_identity);
+    run("flash_dma_channel", test_flash_dma_channel);
+    run("flash_update_and_gps", test_flash_update_and_gps);
     run("remote_status_keeps_local", test_remote_status_keeps_local);
     run("peripheral_routing_and_validation", test_peripheral_routing_and_validation);
     run("capability_missing_before_dma", test_capability_missing_before_dma);
@@ -844,6 +1061,8 @@ int main()
     run("tx_timeout_ownership",test_tx_timeout_ownership);
 #ifdef IQTAXI_HAS_U230_CANCEL
     run("ordered_tx_cleanup_settlement",test_ordered_tx_cleanup_settlement);
+    run("ordered_tx_cleanup_rejects_bad_terminal",test_ordered_tx_cleanup_rejects_bad_terminal);
+    run("ordered_tx_cleanup_timeout_retries_same_generation",test_ordered_tx_cleanup_timeout_retries_same_generation);
 #endif
     run("tx_failure_diagnostics",test_tx_failure_diagnostics);
     run("paired_duplex_modes",test_paired_duplex_modes);
@@ -883,7 +1102,11 @@ extern "C" int fpga_rx_ring_close(fpga_t*) {
 extern "C" int fpga_tx_ring_setup(fpga_t*,unsigned ch,unsigned slots,unsigned bytes) {
     if(!boundary.tx_queue_available){errno=EOPNOTSUPP;return -1;}
     check(ch==1 && slots>=2,"wrong TX queue setup");
-    boundary.tx_memory.assign(slots,std::vector<uint8_t>(bytes));return 0;
+    check(boundary.tx_memory.empty(),"TX setup reused an unreleased ring");
+    boundary.tx_memory.assign(slots,std::vector<uint8_t>(bytes));
+    boundary.tx_cancel_settled=false;
+    ++boundary.tx_generation;
+    return 0;
 }
 extern "C" void* fpga_tx_ring_buffer(fpga_t*,unsigned slot) {return boundary.tx_memory.at(slot).data();}
 extern "C" int fpga_tx_ring_submit(fpga_t*,unsigned slot,unsigned words) {
@@ -895,7 +1118,9 @@ extern "C" int fpga_tx_ring_reap(fpga_t* f,fpga_rx_ring_req* r,unsigned timeout)
     const auto req=boundary.tx_pending.front();boundary.tx_pending.pop_front();
     if (boundary.tx_cancel_settled) {
         boundary.tx_cleanup_trace.push_back(101);
-        *r={};r->slot=req.first;r->error=-ECANCELED;return 0;
+        *r={};r->slot=req.first;r->error=-ECANCELED;
+        if (boundary.tx_cancel_terminal) boundary.tx_cancel_terminal(*r);
+        return 0;
     }
     std::memcpy(boundary.tx_mapped.data(),boundary.tx_memory.at(req.first).data(),req.second*4);
     const auto result=fpga_dma_ch_mapped(f,1,3,req.second,timeout);
@@ -911,13 +1136,17 @@ extern "C" int fpga_tx_ring_close(fpga_t*) {
 extern "C" int fpga_ring_cancel_query(fpga_t*,unsigned direction,fpga_ring_cancel_req* r) {
     if (!boundary.tx_cancel_enabled) {errno=ENOTTY;return -1;}
     check(direction==1,"unexpected ring query");
-    *r={};r->generation=42;return 0;
+    *r={};r->generation=boundary.tx_generation;return 0;
 }
 extern "C" int fpga_ring_cancel_all(fpga_t*,unsigned direction,unsigned generation,unsigned timeout,
                                     fpga_ring_cancel_req* r) {
-    check(direction==1 && generation==42 && timeout>0,"invalid settlement request");
+    check(direction==1 && generation==boundary.tx_generation && timeout>0,"invalid settlement request");
     boundary.tx_cleanup_trace.push_back(100);
-    if(boundary.tx_cancel_timeout){errno=ETIMEDOUT;return -1;}
+    if (boundary.tx_cancel_timeouts) {
+        --boundary.tx_cancel_timeouts;
+        errno=ETIMEDOUT;
+        return -1;
+    }
     boundary.tx_cancel_settled=true;
     *r={};r->generation=generation;r->settled=1;r->status=8;return 0;
 }

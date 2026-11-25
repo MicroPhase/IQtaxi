@@ -91,31 +91,13 @@ def install_level_controls(flow, rx_gains, tx_attenuations):
     return box
 
 
-def apply_tuning(flow, rate, rx_lo, tx_lo, bandwidth, update_display):
-    """Change tuning between settled stream sessions on the same flowgraph."""
-    flow.rx.retain_rf_for_retune(True)
-    try:
-        flow.stop()
-        flow.wait()
-        if flow.rx.failed() or flow.tx.failed():
-            raise RuntimeError('U230 stream settlement failed. See console.')
-
-        flow.rx.configure_idle(rate, rx_lo, bandwidth)
-        flow.tx.configure_idle(rate, tx_lo)
-        flow.tone.set_sampling_freq(rate)
-        try:
-            flow.start()
-            if flow.rx.failed() or flow.tx.failed():
-                raise RuntimeError('U230 restart failed. See console.')
-        except Exception:
-            flow.stop()
-            flow.wait()
-            raise
-        applied = flow.rx.applied_sample_rate(), flow.rx.applied_center_freq(), flow.tx.applied_center_freq()
-        update_display(*applied)
-        return applied
-    finally:
-        flow.rx.retain_rf_for_retune(False)
+def apply_tuning(flow, rate, rx_lo, tx_lo, rx_bandwidth, tx_bandwidth, update_display):
+    """Apply RF controls through the active IQTAXI device session."""
+    flow.rx.configure_tuning(rate, rx_lo, tx_lo, rx_bandwidth, tx_bandwidth)
+    applied = flow.rx.applied_sample_rate(), flow.rx.applied_center_freq(), flow.tx.applied_center_freq()
+    flow.tone.set_sampling_freq(applied[0])
+    update_display(*applied)
+    return applied
 
 
 def install_tuning_controls(flow, rx_lo, tx_lo, bandwidth, update_display, levels):
@@ -142,10 +124,21 @@ def install_tuning_controls(flow, rx_lo, tx_lo, bandwidth, update_display, level
 
     rx = add_lo('RX center', 70, rx_lo)
     tx = add_lo('TX center', 47, tx_lo)
-    status = Qt.QLabel('RX/TX pause during tuning.', box)
+    def add_bandwidth(label):
+        control = Qt.QDoubleSpinBox(box)
+        control.setDecimals(3)
+        control.setRange(_BANDWIDTH_MIN / 1e6, _BANDWIDTH_MAX / 1e6)
+        control.setSuffix(' MHz')
+        control.setValue(bandwidth / 1e6)
+        form.addRow(label, control)
+        return control
+
+    rx_bw = add_bandwidth('RX bandwidth')
+    tx_bw = add_bandwidth('TX bandwidth')
+    status = Qt.QLabel('Clock and filter changes can briefly interrupt samples.', box)
     form.addRow(status)
-    controls = (rate, rx, tx)
-    requested = [int(flow.samp_rate), rx_lo, tx_lo]
+    controls = (rate, rx, tx, rx_bw, tx_bw)
+    requested = [int(flow.samp_rate), rx_lo, tx_lo, int(bandwidth), int(bandwidth)]
     submitted = tuple(requested)
     timer = Qt.QTimer(box)
     timer.setSingleShot(True)
@@ -157,7 +150,7 @@ def install_tuning_controls(flow, rx_lo, tx_lo, bandwidth, update_display, level
         if target == submitted:
             return
         try:
-            applied = apply_tuning(flow, *target, bandwidth, update_display)
+            applied = apply_tuning(flow, *target, update_display)
         except Exception as error:
             status.setText(f'{error} Close and reopen the flowgraph.')
             for control in controls:
@@ -168,10 +161,15 @@ def install_tuning_controls(flow, rx_lo, tx_lo, bandwidth, update_display, level
             for control, value in zip(controls, (applied[0], applied[1] / 1e6, applied[2] / 1e6)):
                 with Qt.QSignalBlocker(control):
                     control.setValue(value)
-            status.setText(f'RX/TX resumed at {applied[0]:,} Hz.')
+            status.setText(f'Applied at {applied[0]:,} samples/s.')
 
     def change(index, value):
-        requested[index] = value if index == 0 else 2 * round(value * 5e5)
+        if index == 0:
+            requested[index] = value
+        elif index < 3:
+            requested[index] = 2 * round(value * 5e5)
+        else:
+            requested[index] = round(value * 1e6)
         timer.start()
 
     for index, control in enumerate(controls):

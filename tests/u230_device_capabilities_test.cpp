@@ -169,6 +169,24 @@ int main(){try{
     auto replacement_plan=c->armTimeNextPps(123);apply();
     fails([&]{c->waitTimeApplied(cancelled_plan,std::chrono::milliseconds(0));},"cancelled token aliased an identical re-arm");
     c->waitTimeApplied(replacement_plan,std::chrono::milliseconds(0));
+    const auto epoch_before_switch = epoch;
+    const auto gps_generation = c->setClockSource(U230ClockSource::GpsPps);
+    check(c->getClockSource() == U230ClockSource::GpsPps && epoch == epoch_before_switch + 1,
+          "clock switch did not apply a new FPGA time epoch");
+    check(c->getTimeSource() == U230PpsSource::Gps && applied == (uint64_t(regs[t+0x18]) << 32 | regs[t+0x14]),
+          "clock switch changed the PPS source or did not load the requested time");
+    check(c->setClockSource(U230ClockSource::GpsPps) == gps_generation && epoch == epoch_before_switch + 1,
+          "reselecting the active clock reset tracking or the time epoch");
+    failed_axi_address = t + 0x14;
+    failed_axi_status = p::status_not_ready;
+    fails([&]{c->setClockSource(U230ClockSource::Internal);},"failed time reload reported success");
+    failed_axi_address = 0;
+    failed_axi_status = 0;
+    const auto committed_generation = c->getReferenceStatus().generation;
+    check(c->getClockSource() == U230ClockSource::Internal && epoch == epoch_before_switch + 1,
+          "test did not exercise a reference commit followed by a failed time reload");
+    check(c->setClockSource(U230ClockSource::Internal) == committed_generation && epoch == epoch_before_switch + 2,
+          "retry did not reload time without resetting the reference again");
     fails([&]{c->waitReferenceLocked(std::chrono::milliseconds(0));},"missing reference lock accepted");
     fails([&]{c->waitReferenceLocked(std::chrono::milliseconds(20),[]{return true;});},"reference wait cancel ignored");
     // RF tests use the real controller with the no-OS API boundary faked.

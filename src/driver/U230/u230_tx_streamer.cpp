@@ -22,9 +22,11 @@ template<class T> T load_sample(const void* base, size_t index)
 }
 
 u230_tx_streamer::u230_tx_streamer(Run run, std::function<uint32_t()> rate,
-                                   bool mask2, size_t capacity, size_t prefill)
+                                   bool mask2, size_t capacity, size_t prefill,
+                                   std::shared_ptr<std::recursive_mutex> lifecycle)
     : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2),
-      _prefill(prefill), _queue(capacity)
+      _prefill(prefill), _queue(capacity),
+      _lifecycle(lifecycle ? std::move(lifecycle) : std::make_shared<std::recursive_mutex>())
 {
     if (!_run || !_get_rate || !prefill || prefill > capacity)
         throw std::invalid_argument("invalid U230 TX backend");
@@ -39,7 +41,7 @@ void u230_tx_streamer::set_channel_mask(uint8_t mask)
 {
     if (mask < 1 || mask > 3 || (mask == 2 && !_mask2))
         throw std::invalid_argument("unsupported U230 TX channel mask");
-    std::lock_guard<std::mutex> lifecycle(_lifecycle);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     std::lock_guard<std::mutex> lock(_mutex);
     if (_worker.joinable()) throw std::logic_error("stop U230 TX before changing channels");
     _mask = mask;
@@ -143,9 +145,26 @@ size_t u230_tx_streamer::enqueue(const buffs_type& buffers, size_t count, uint32
     return packets * mtu;
 }
 
-void u230_tx_streamer::set_stream_tx_start()
+bool u230_tx_streamer::running() const
 {
-    std::lock_guard<std::mutex> lifecycle(_lifecycle);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
+    return _worker.joinable();
+}
+
+void u230_tx_streamer::set_stream_tx_start() { start(false); }
+
+void u230_tx_streamer::start_after_reconfigure() { start(true); }
+
+uint64_t u230_tx_streamer::total_played_samples() const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_report) throw std::logic_error("U230 TX playback report requires successful STOP");
+    return _settled_samples + _report->samples_per_channel;
+}
+
+void u230_tx_streamer::start(bool reconfigure)
+{
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     std::lock_guard<std::mutex> lock(_mutex);
     if (_worker.joinable()) throw std::logic_error("U230 TX already started");
     api::U230TxStreamOptions options;
@@ -156,6 +175,10 @@ void u230_tx_streamer::set_stream_tx_start()
     // Keep more H2C batches in flight to absorb host scheduling gaps.
     options.queue_depth = 16;
     options.lead_ticks = options.sample_rate_hz / 50; // 20 ms after application prefill.
+    if (reconfigure && _report)
+        _settled_samples += _report->samples_per_channel;
+    else
+        _settled_samples = 0;
     _head = _size = _accepted = 0;
     _report.reset();
     _error = nullptr;
@@ -207,7 +230,7 @@ void u230_tx_streamer::run(const api::U230TxStreamOptions& options)
 
 void u230_tx_streamer::set_stream_tx_stop()
 {
-    std::lock_guard<std::mutex> lifecycle(_lifecycle);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     if (!_worker.joinable()) return;
     {
         std::lock_guard<std::mutex> lock(_mutex);

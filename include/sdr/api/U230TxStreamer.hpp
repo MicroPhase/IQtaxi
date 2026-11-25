@@ -22,7 +22,10 @@ public:
     virtual size_t send_for(const tx_streamer::buffs_type& buffers, size_t samples,
                             uint32_t format, std::chrono::microseconds timeout) = 0;
     // The last successful STOP's result. Throws before a successful STOP.
+    // Report for the final hardware session. First/last ticks share its clock.
     virtual U230TxStreamReport playback_report() const = 0;
+    // Includes previous sessions settled by RF reconfiguration.
+    virtual uint64_t total_played_samples() const { return playback_report().samples_per_channel; }
 };
 
 inline U230TxStreamer* queryU230TxStreamer(tx_streamer& stream) noexcept

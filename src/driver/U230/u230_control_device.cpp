@@ -34,6 +34,11 @@ namespace sdr { namespace api {
 
 namespace {
 
+class rx_start_not_admitted : public std::invalid_argument {
+public:
+    using std::invalid_argument::invalid_argument;
+};
+
 struct fpga_deleter {
     void operator()(fpga_t* value) const noexcept { fpga_close(value); }
 };
@@ -140,7 +145,6 @@ public:
         release_lock();
     }
 
-#ifndef U230_CONTROL_ONLY_TEST
     void require_rf_idle(bool allow_owned_level_update = false) {
         if (_iq_fault || (!allow_owned_level_update && (_stream_active || _tx_active)))
             throw U230StateError("RF control requires both IQ directions idle and healthy");
@@ -171,24 +175,41 @@ public:
             }
         }
     }
+#ifndef U230_CONTROL_ONLY_TEST
     U230RfConfiguration get_rf_configuration() {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
         if(!_ad9361 || !_ad9361->initialized())
             throw U230StateError("initialize AD9361 before RF control");
         try {return _ad9361->read_rf_configuration();}
-        catch(...) {_initialized_rate_hz=0;throw;}
+        catch(...) { invalidate_sample_time(); _initialized_rate_hz=0;throw; }
     }
-    U230RfConfiguration configure_rf(const U230RfConfiguration& value) {
+    U230RfConfiguration configure_rf(const U230RfConfiguration& value, bool public_stream = false) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
-        require_rf_idle();
+        const bool live = public_stream || _stream_active || _tx_active;
+        require_rf_idle(live);
         if(!_ad9361 || !_ad9361->initialized())
             throw U230StateError("initialize AD9361 before RF control");
+        if (live) {
+            // Keep AXI and public SPI writes blocked. Only SPI writes from the
+            // owned no-OS controller are allowed during this locked operation.
+            _rf_tuning = true;
+            try {
+                auto result = _ad9361->tune_rf(value);
+                _rf_tuning = false;
+                return result;
+            } catch (...) {
+                _rf_tuning = false;
+                if (!_ad9361->initialized()) invalidate_sample_time();
+                throw;
+            }
+        }
         try {
             const auto result=_ad9361->configure_rf(value);
+            if (_initialized_rate_hz != result.sample_rate_hz) invalidate_sample_time();
             _initialized_rate_hz=result.sample_rate_hz;
             return result;
         } catch(const std::invalid_argument&) {throw;}
-          catch(...) {_initialized_rate_hz=0;throw;}
+          catch(...) { invalidate_sample_time(); _initialized_rate_hz=0;throw; }
     }
     int32_t set_rx_gain(size_t channel, int32_t gain_db) {
         const auto address = driver::u230_ad9361_controller::rx_gain_register(channel);
@@ -235,7 +256,7 @@ public:
         if (!_ad9361) {
             driver::u230_register_io io;
             io.read_spi=[this](uint16_t a){return read_spi(a);};
-            io.write_spi=[this](uint16_t a,uint8_t v){write_spi(a,v);};
+            io.write_spi=[this](uint16_t a,uint8_t v){write_spi(a,v,true);};
             io.read_axi=[this](uint32_t a){return read_axi(a);};
             io.write_axi=[this](uint32_t a,uint32_t v){write_axi(a,v);};
             _ad9361=std::make_unique<driver::u230_ad9361_controller>(std::move(io));
@@ -244,9 +265,11 @@ public:
         _initialized_rate_hz = 0;
         try {
             const auto report = _ad9361->initialize(options);
+            invalidate_sample_time();
             _initialized_rate_hz = report.sample_rate_hz;
             return report;
         } catch(const std::invalid_argument&) {_initialized_rate_hz=previous_rate;throw;}
+          catch(...) { invalidate_sample_time(); throw; }
     }
 #endif
     std::vector<uint8_t> capture_rx0(uint32_t samples, uint32_t packet_bytes, uint32_t rate)
@@ -315,7 +338,8 @@ public:
                                          const U230RxPacketConsumer& consume,
                                          const std::function<bool()>& should_stop = {},
                                          std::chrono::milliseconds stop_timeout = {},
-                                         const std::function<void()>& on_armed = {})
+                                         const std::function<void(U230RxTimebase)>& on_armed = {},
+                                         bool capture_timebase = false)
     {
         const bool open_ended = bool(should_stop);
         driver::u230::validate_rx_stream_options(options, open_ended);
@@ -348,8 +372,10 @@ public:
         if (options.timed_start) {
             if (!(read(4) & 0x2000))
                 throw std::runtime_error("source-admitted timed RX unavailable in this FPGA image");
-            const auto now = time_operation(1).tick;
-            if (options.start_tick <= now || options.start_tick-now > uint64_t(options.sample_rate_hz)*4)
+            const auto time = time_operation(1);
+            if (capture_timebase && !valid_sample_time(time))
+                throw std::invalid_argument("timed RX requires an anchored U230 timebase at the current sample rate");
+            if (options.start_tick <= time.tick || options.start_tick-time.tick > uint64_t(options.sample_rate_hz)*4)
                 throw std::invalid_argument("timed RX requires a future tick within four seconds");
             if (!open_ended)
                 (void)driver::u230::checked_last_tick(options.start_tick,options.packet_count,
@@ -364,7 +390,7 @@ public:
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
             const auto completion = read(0x48);
-            if (completion == 2) throw std::runtime_error("timed RX target reached before source admission; DMA recovery required");
+            if (completion == 2) throw rx_start_not_admitted("timed RX target reached before source admission");
             if (completion) throw std::runtime_error("continuous RX command rejected");
         };
         const auto command = [&](uint32_t opcode) {
@@ -401,6 +427,7 @@ public:
             throw std::system_error(error,std::generic_category(),"query U230 RX STOP ABI");
         }
         const uint32_t generation = stop_status.generation;
+        unsigned posted = 0;
 #endif
         _stream_active = true;
         _stream_rate_hz = options.sample_rate_hz;
@@ -421,6 +448,9 @@ public:
                 [&](unsigned slot) { return static_cast<uint8_t*>(fpga_rx_ring_buffer(_fpga.get(), slot)); },
                 [&](unsigned slot, unsigned bytes) {
                     if (fpga_rx_ring_submit(_fpga.get(), slot, bytes/4)) throw_errno("submit queued U230 RX");
+#ifdef IQTAXI_HAS_U230_RX_STOP
+                    if (!started) ++posted;
+#endif
                 },
                 [&] {
                     fpga_rx_ring_req completion{};
@@ -435,12 +465,20 @@ public:
                 },
                 [&] {
                     std::lock_guard<std::recursive_mutex> lock(_transaction_mutex);
+                    U230RxTimebase timebase;
+                    if ((capture_timebase || (open_ended && options.timed_start)) && require_time_released()) {
+                        const auto time = time_operation(1);
+                        timebase = {time.epoch, valid_sample_time(time) &&
+                                               _initialized_rate_hz == options.sample_rate_hz};
+                        if (options.timed_start && options.start_tick <= time.tick)
+                            throw rx_start_not_admitted("timed RX target reached during DMA setup");
+                    }
                     _stream_internal_write = true;
                     started = true; // A timeout may still leave the source armed.
                     try { command(options.timed_start ? 3 : 1); }
                     catch (...) { _stream_internal_write = false; throw; }
                     _stream_internal_write = false;
-                    if (on_armed) on_armed();
+                    if (on_armed) on_armed(timebase);
                 }, consume, should_stop, [&] {
 #ifdef IQTAXI_HAS_U230_RX_STOP
                     const auto deadline = std::chrono::steady_clock::now()+stop_timeout;
@@ -479,8 +517,30 @@ public:
             _stream_active = false;
             return report;
         } catch (...) {
+            const auto failure = std::current_exception();
             if (!guard.owns_lock()) guard.lock();
 #ifdef IQTAXI_HAS_U230_RX_STOP
+            try { std::rethrow_exception(failure); }
+            catch (const rx_start_not_admitted&) {
+                if (open_ended) {
+                    _stream_internal_write = false;
+                    _stream_active = false;
+                    _iq_fault = true; // Release only after the original DMA generation settles.
+                    if (fpga_ring_cancel_all(_fpga.get(), 0, generation, 100, &stop_status))
+                        throw_errno("settle U230 RX after late start");
+                    if (!stop_status.settled || stop_status.generation != generation)
+                        throw std::runtime_error("late U230 RX start did not settle the matching DMA ring");
+                    for (unsigned slot = 0; slot < posted; ++slot) {
+                        fpga_rx_ring_req terminal{};
+                        if (fpga_rx_ring_reap(_fpga.get(), &terminal, 100)) throw_errno("reap late U230 RX slot");
+                        if (terminal.slot != slot || terminal.error != -ECANCELED || terminal.length_dw)
+                            throw std::runtime_error("unexpected DMA terminal after late U230 RX start");
+                    }
+                    if (fpga_rx_ring_close(_fpga.get())) throw_errno("close late U230 RX ring");
+                    _iq_fault = false;
+                    throw;
+                }
+            } catch (...) {}
             if (open_ended && !stopping) {
                 _stream_internal_write = true;
                 if (started) {
@@ -566,6 +626,7 @@ public:
         bool ring_open=true, started=false;
         uint32_t generation=0;
         unsigned outstanding=0;
+        std::array<unsigned,16> pending_words{};
         _tx_active=true;
         _tx_mask=options.channel_mask;
         _tx_rate_hz=options.sample_rate_hz;
@@ -576,7 +637,15 @@ public:
                     return driver::u230::QueuedTxCompletion{0,0,-EAGAIN};
                 throw_errno("reap U230 ordered TX");
             }
-            if (!outstanding) throw U230StateError("unexpected U230 TX DMA event");
+            if (completion.slot>=options.queue_depth || !pending_words[completion.slot])
+                throw U230StateError("U230 TX DMA terminal for unowned slot " + std::to_string(completion.slot));
+            const auto submitted=pending_words[completion.slot];
+            if (completion.error==-EAGAIN || completion.length_dw>submitted ||
+                (!completion.error && completion.length_dw!=submitted))
+                throw U230StateError("invalid U230 TX DMA terminal: slot=" + std::to_string(completion.slot) +
+                    " length_dw=" + std::to_string(completion.length_dw) + " submitted_dw=" +
+                    std::to_string(submitted) + " error=" + std::to_string(completion.error));
+            pending_words[completion.slot]=0;
             --outstanding;
             return driver::u230::QueuedTxCompletion{completion.slot,completion.length_dw*4,completion.error};
         };
@@ -661,7 +730,11 @@ public:
             auto result=driver::u230::run_tx_ordered_pump(options,first,launch,stop_timeout,
                 [&](unsigned slot){return static_cast<uint8_t*>(fpga_tx_ring_buffer(_fpga.get(),slot));},
                 [&](unsigned slot,unsigned bytes){
-                    if (fpga_tx_ring_submit(_fpga.get(),slot,bytes/4)) throw_errno("submit U230 ordered TX");
+                    if (slot>=options.queue_depth || pending_words[slot])
+                        throw U230StateError("U230 TX DMA submit for unavailable slot " + std::to_string(slot));
+                    const auto words=bytes/4;
+                    if (fpga_tx_ring_submit(_fpga.get(),slot,words)) throw_errno("submit U230 ordered TX");
+                    pending_words[slot]=words;
                     ++outstanding;
                 },reap,[&]{started=true;command(1,short_deadline());},should_stop,
                 [&](clock::time_point deadline,bool has_payload){
@@ -1021,12 +1094,13 @@ public:
         return static_cast<uint8_t>(result.values[0]);
     }
 
-    void write_spi(uint16_t address, uint8_t value)
+    void write_spi(uint16_t address, uint8_t value, bool from_noos = false)
     {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
         const auto permitted = _rf_level_write_addresses ?
             std::find(_rf_level_write_addresses->begin(), _rf_level_write_addresses->end(), address) !=
-                _rf_level_write_addresses->end() : !_stream_active && !_tx_active;
+                _rf_level_write_addresses->end() :
+            ((!_stream_active && !_tx_active) || (from_noos && _rf_tuning));
         if (!permitted)
             throw U230StateError("SPI write is not permitted in the current RF transaction");
         if (address > 0x3ff) throw std::invalid_argument("U230 SPI address must be in 0..0x3ff");
@@ -1043,19 +1117,25 @@ public:
 
     // Preserve older bitstreams: absent bank is not a time-service error, but
     // never swallow a transport/protocol failure or a busy new service.
-    void require_time_released()
+    uint32_t time_csr_version()
     {
-        if (!(_info.capabilities & driver::u230::capability_axi)) return;
-        uint32_t version;
-        try { version = read_axi(0x44a20200); }
+        if (!(_info.capabilities & driver::u230::capability_axi)) return 0;
+        try { return read_axi(0x44a20200); }
         catch (const U230RemoteError& error) {
-            if (error.status() == 4 || error.status() == 5) return;
+            if (error.status() == 4 || error.status() == 5) return 0;
             throw;
         }
-        if (version == 0) return; // legacy/fake CSR bank, never advertises ABI 1
+    }
+
+    bool require_time_released()
+    {
+        const auto version = time_csr_version();
+        if (version == 0) return false;
         if (version != 1) throw std::runtime_error("unsupported U230 device-time ABI");
-        if (read_axi(0x44a20208) & 3)
+        const auto status = read_axi(0x44a20208);
+        if (status & 3)
             throw U230StateError("U230 time command/PPS load pending; complete or cancel it first");
+        return (status & 4) != 0;
     }
 
     uint32_t reference_caps() {
@@ -1123,20 +1203,69 @@ public:
             {0x10,source},{0x14,mode},{0x18,c.raw16},{0x50,c.coarse_gain},{0x54,c.integral_gain},
             {0x58,c.proportional_gain},{0x5c,c.max_step},{0x60,c.min_raw16},{0x64,c.max_raw16},{0x68,c.lock_periods},{0x6c,ts}})
             write_axi(b+setting.first,setting.second);
+        invalidate_sample_time();
         return reference_command(2);
     }
     uint32_t clock_source(U230ClockSource source) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
-        U230ReferenceConfig c;c.clock_source=source;
-        c.mode=source==U230ClockSource::Internal?U230ReferenceMode::Disabled:U230ReferenceMode::Automatic;
-        return sync_source(c,time_operation(1).source);
+        const auto current = reference_status();
+        auto generation = current.generation;
+        if (current.clock_source != source) {
+            U230ReferenceConfig config;
+            config.clock_source = source;
+            config.mode = source == U230ClockSource::Internal
+                ? U230ReferenceMode::Disabled : U230ReferenceMode::Automatic;
+            const auto time = time_operation(1);
+            generation = sync_source(config, time.source);
+            _pending_clock_epoch = time.epoch;
+            if (reference_status().clock_source != source)
+                throw std::runtime_error("U230 clock source readback mismatch");
+        }
+        if (_pending_clock_epoch) {
+            // The FPGA gates strict starts after a reference commit until an
+            // applied time load. Preserve the tick and any explicit re-time.
+            const auto time = time_operation(1);
+            if (time.epoch == *_pending_clock_epoch)
+                time_operation(2, time.tick);
+            _pending_clock_epoch.reset();
+        }
+        return generation;
     }
+    bool valid_sample_time(const U230TimeSnapshot& time) const
+    {
+        return _initialized_rate_hz && _sample_time_epoch == time.epoch;
+    }
+
+    U230TimeSnapshot get_time_with_rate(bool& rate_valid)
+    {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        const auto time = time_operation(1);
+        rate_valid = valid_sample_time(time);
+        return time;
+    }
+
+    void invalidate_sample_time()
+    {
+        _sample_time_epoch.reset();
+        _sample_time_pending.reset();
+    }
+
+    void set_sample_time_now(uint64_t tick)
+    {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        const auto applied = time_operation(2, tick);
+        invalidate_sample_time();
+        if (_initialized_rate_hz) _sample_time_epoch = applied.epoch;
+    }
+
     U230TimeToken arm_time(uint64_t tick) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
         auto before=time_operation(1);
         if(!before.applied_record_supported)throw std::runtime_error("U230 persistent applied-time capability required");
         time_operation(3,tick);
-        return {before.applied_count+1u,before.epoch+1u,tick};
+        const U230TimeToken token{before.applied_count+1u,before.epoch+1u,tick};
+        if (_initialized_rate_hz) _sample_time_pending = token;
+        return token;
     }
 
     U230TimeSnapshot time_operation(uint32_t command, uint64_t target = 0,
@@ -1149,10 +1278,12 @@ public:
         if (command != 1 && (_stream_active || _tx_active || _iq_fault))
             throw std::runtime_error("time changes require both IQ directions idle and healthy");
         const auto read = [&](uint32_t offset) { return read_axi(base + offset); };
-        if (read(0) != 1) throw std::runtime_error("U230 device-time ABI 1 required");
+        if (time_csr_version() != 1)
+            throw std::system_error(EOPNOTSUPP, std::generic_category(), "U230 device-time ABI 1 required");
         const uint32_t caps = read(4);
         const uint32_t required = command == 5 ? 1u : 1u << (command - 1);
-        if (!(caps & required)) throw std::runtime_error("U230 time operation unsupported");
+        if (!(caps & required))
+            throw std::system_error(EOPNOTSUPP, std::generic_category(), "U230 time operation unsupported");
         if (command == 5 && source != U230PpsSource::Disabled &&
             !(caps & (source == U230PpsSource::External ? 16u : source == U230PpsSource::Gps ? 32u : 64u)))
             throw std::runtime_error("selected U230 PPS input is not routed in this bitstream");
@@ -1197,6 +1328,14 @@ public:
                 result.applied_epoch=read(0x5c);
             }
             result.external_pps_routed = caps & 16; result.gps_pps_routed = caps & 32;
+            if (_sample_time_pending && result.applied_record_supported &&
+                result.applied_count == _sample_time_pending->applied_count &&
+                result.applied_epoch == _sample_time_pending->epoch &&
+                result.applied_tick == _sample_time_pending->target_tick) {
+                _sample_time_epoch = result.applied_epoch;
+                _sample_time_pending.reset();
+            }
+            if (command == 4) _sample_time_pending.reset();
             return result;
         } catch (...) {
             // Accepted command with unknown completion/epoch must not let a
@@ -1207,6 +1346,210 @@ public:
     }
 
     using control_clock=std::chrono::steady_clock;
+
+    unsigned board_services_abi()
+    {
+        if (_board_services_abi) return _board_services_abi;
+        if (!(_info.capabilities & driver::u230::capability_axi)) return 0;
+        try {
+            _board_services_abi = read_axi(0x44a20400);
+        } catch (const U230RemoteError& error) {
+            if (error.status() != driver::u230::status_bad_address &&
+                error.status() != driver::u230::status_unsupported) throw;
+        }
+        return _board_services_abi;
+    }
+
+    template<size_t RequestWords, size_t ResponseWords>
+    void flash_exchange(std::array<unsigned, RequestWords>& request,
+                        std::array<unsigned, ResponseWords>& reply, long long timeout_ms)
+    {
+        constexpr unsigned channel = 2;
+        constexpr uint32_t abi_magic = 0x00014655;
+        if (_flash_fault)
+            throw U230StateError("U230 CH2 completion uncertain; reset the FPGA transport before retrying");
+        const auto check_dma = [&](int result, unsigned expected, const char* action) {
+            if (result == static_cast<int>(expected)) return;
+            _flash_fault = true;
+            if (result < 0) throw_errno(action);
+            throw std::runtime_error(std::string(action) + " returned a short transfer");
+        };
+        check_dma(fpga_bl_h2c_ch(_fpga.get(), channel, request.data(), RequestWords, timeout_ms),
+                  RequestWords, "send U230 Flash CH2 request");
+        check_dma(fpga_bl_c2h_ch(_fpga.get(), channel, reply.data(), ResponseWords, timeout_ms),
+                  ResponseWords, "read U230 Flash CH2 response");
+        if ((reply[0] & 0x00ffffff) != abi_magic || reply[1] != request[1]) {
+            _flash_fault = true;
+            throw std::runtime_error("U230 Flash CH2 response header mismatch");
+        }
+    }
+
+    void check_flash_response(const std::array<unsigned, 4>& reply, uint32_t address, uint32_t length)
+    {
+        const unsigned status = reply[0] >> 24;
+        if (reply[2] != address || reply[3] != (status == 0 ? length : 0u)) {
+            _flash_fault = true;
+            throw std::runtime_error("U230 Flash CH2 response range mismatch");
+        }
+        if (status != 0) {
+            if (status == 5 || status == 6) _flash_fault = true;
+            std::ostringstream message;
+            message << "U230 Flash CH2 command at 0x" << std::hex << address
+                    << " rejected with status " << std::dec << status;
+            throw std::runtime_error(message.str());
+        }
+    }
+
+    U230FlashRegion flash_write_region()
+    {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        const auto abi = board_services_abi();
+        if (abi != 4) return {};
+        std::array<unsigned, 4> request{{0x12014655, make_nonce(), 0, 0}}, reply{};
+        flash_exchange(request, reply, 2500);
+        if (reply[0] >> 24) check_flash_response(reply, 0, 0);
+        if ((reply[2] & 4095) || (reply[3] & 4095) || reply[2] > reply[3] || reply[3] > (1u << 25)) {
+            _flash_fault = true;
+            throw std::runtime_error("U230 Flash CH2 invalid write region");
+        }
+        return {reply[2], reply[3]};
+    }
+
+    void program_flash(uint32_t address, const std::vector<uint8_t>& image)
+    {
+        constexpr uint32_t sector_size = 4096, page_size = 256;
+        if (image.empty() || image.size() > (1u << 25) || (address & (sector_size - 1)))
+            throw std::invalid_argument("U230 Flash image must start at a 4 KiB sector boundary");
+        const uint32_t span = (uint32_t(image.size()) + sector_size - 1) & ~(sector_size - 1);
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        require_rf_idle();
+        const auto region = flash_write_region();
+        if (address < region.start || uint64_t(address) + span > region.limit)
+            throw std::invalid_argument("U230 Flash image or erase padding falls outside the enabled write region");
+
+        // Qualify the write command profile against the live JEDEC and SFDP tables.
+        const auto id = read_flash(U230FlashRead::Jedec, 0, 3);
+        if (id != std::vector<uint8_t>{0xc2, 0x20, 0x19})
+            throw std::runtime_error("U230 Flash write profile requires JEDEC c22019");
+        const auto sfdp = read_flash(U230FlashRead::Sfdp, 0, 512);
+        const auto word = [&](size_t pos) {
+            return uint32_t(sfdp[pos]) | (uint32_t(sfdp[pos + 1]) << 8) |
+                   (uint32_t(sfdp[pos + 2]) << 16) | (uint32_t(sfdp[pos + 3]) << 24);
+        };
+        if (word(0) != 0x50444653 || sfdp[5] != 1 || sfdp[6] > 62)
+            throw std::runtime_error("U230 Flash has an invalid SFDP header");
+        unsigned basic = 0, instruction = 0;
+        for (unsigned i = 0; i <= sfdp[6]; ++i) {
+            const unsigned header = 8 + i * 8;
+            const unsigned pointer = word(header + 4) & 0x00ffffff;
+            const unsigned bytes = unsigned(sfdp[header + 3]) * 4;
+            if (pointer < 8 || pointer > sfdp.size() || bytes > sfdp.size() - pointer) continue;
+            if (sfdp[header + 7] != 0xff || sfdp[header + 2] != 1) continue;
+            if (sfdp[header] == 0x00 && bytes >= 44) basic = pointer;
+            if (sfdp[header] == 0x84 && bytes >= 8) instruction = pointer;
+        }
+        if (!basic || !instruction || word(basic + 4) != 0x0fffffff ||
+            ((word(basic + 40) >> 4) & 0xf) != 8 || sfdp[basic + 28] != 12 ||
+            (word(instruction) & 0x241) != 0x241 || sfdp[instruction + 4] != 0x21)
+            throw std::runtime_error("U230 Flash SFDP does not match the 32 MiB/256 B/4 KiB write profile");
+
+        std::vector<uint8_t> expected(sector_size);
+        for (uint32_t offset = 0; offset < span; offset += sector_size) {
+            const uint32_t sector = address + offset;
+            std::fill(expected.begin(), expected.end(), 0xff);
+            std::copy_n(image.begin() + offset, std::min<size_t>(sector_size, image.size() - offset), expected.begin());
+            const auto before = read_flash(U230FlashRead::Address32, sector, sector_size);
+            if (before == expected) continue;
+
+            std::array<unsigned, 4> reply{};
+            const bool erased = std::all_of(before.begin(), before.end(), [](uint8_t byte) { return byte == 0xff; });
+            if (!erased) {
+                std::array<unsigned, 4> erase{{0x10014655, make_nonce(), sector, sector_size}};
+                flash_exchange(erase, reply, 5000);
+                check_flash_response(reply, sector, sector_size);
+            }
+            for (uint32_t page = 0; page < sector_size; page += page_size) {
+                const auto first = expected.begin() + page;
+                if (std::all_of(first, first + page_size, [](uint8_t b) { return b == 0xff; })) continue;
+                std::array<unsigned, 4 + page_size / 4> program{{0x11014655, make_nonce(), sector + page, page_size}};
+                for (unsigned byte = 0; byte < page_size; ++byte)
+                    program[4 + byte / 4] |= uint32_t(first[byte]) << (8 * (byte % 4));
+                flash_exchange(program, reply, 5000);
+                check_flash_response(reply, sector + page, page_size);
+            }
+            const auto actual = read_flash(U230FlashRead::Address32, sector, sector_size);
+            const auto mismatch = std::mismatch(expected.begin(), expected.end(), actual.begin());
+            if (mismatch.first != expected.end()) {
+                _flash_fault = true;
+                std::ostringstream message;
+                message << "U230 Flash verify failed at 0x" << std::hex
+                        << sector + (mismatch.first - expected.begin()) << ": expected 0x"
+                        << unsigned(*mismatch.first) << ", read 0x" << unsigned(*mismatch.second);
+                throw std::runtime_error(message.str());
+            }
+        }
+    }
+
+    U230GpsUart read_gps_uart(size_t max_bytes, bool clear_errors)
+    {
+        if (max_bytes > 512) throw std::invalid_argument("U230 GPS UART read is limited to 512 bytes");
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        constexpr uint32_t base = 0x44a20400;
+        const auto abi = board_services_abi();
+        if (abi < 1 || abi > 4)
+            throw std::system_error(EOPNOTSUPP, std::generic_category(), "U230 GPS UART unavailable");
+        if (clear_errors) write_axi(base + 4, 1);
+        U230GpsUart result;
+        result.bytes.reserve(max_bytes);
+        for (size_t i = 0; i < max_bytes; ++i) {
+            const auto data = read_axi(base + 8);
+            if (!(data & 0x100)) break;
+            result.bytes.push_back(uint8_t(data));
+        }
+        const auto status = read_axi(base + 4);
+        result.overflow = status & 2;
+        result.framing_error = status & 4;
+        if (abi >= 2) result.pins = read_axi(base + 0x0c) & 3u;
+        return result;
+    }
+
+    std::vector<uint8_t> read_flash(U230FlashRead operation, uint32_t address, uint32_t length)
+    {
+        constexpr unsigned header_dw = 4;
+        constexpr unsigned response_dw = header_dw + 4096 / 4;
+        constexpr uint32_t abi_magic = 0x00014655;
+        constexpr long long timeout_ms = 2500;
+        const uint64_t end = uint64_t(address) + length;
+        bool valid_range = false;
+        switch (operation) {
+        case U230FlashRead::Jedec:
+            valid_range = address == 0 && length == 3;
+            break;
+        case U230FlashRead::Sfdp:
+        case U230FlashRead::Address24:
+            valid_range = end <= (1u << 24);
+            break;
+        case U230FlashRead::Address32:
+            valid_range = end <= (1u << 25);
+            break;
+        }
+        if (!valid_range || length == 0 || length > 4096)
+            throw std::invalid_argument("invalid U230 Flash read range");
+
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        const auto abi = board_services_abi();
+        if (abi != 3 && abi != 4)
+            throw std::system_error(EOPNOTSUPP, std::generic_category(), "U230 bit lacks CH2 Flash DMA");
+        std::array<unsigned, header_dw> request{{
+            (uint32_t(operation) << 24) | abi_magic, make_nonce(), address, length}};
+        std::array<unsigned, response_dw> reply{};
+        flash_exchange(request, reply, timeout_ms);
+        check_flash_response({{reply[0], reply[1], reply[2], reply[3]}}, address, length);
+        std::vector<uint8_t> bytes(length);
+        for (uint32_t offset = 0; offset < length; ++offset)
+            bytes[offset] = uint8_t(reply[header_dw + offset / 4] >> (8 * (offset % 4)));
+        return bytes;
+    }
 
     uint32_t read_axi(uint32_t address, control_clock::time_point deadline=control_clock::time_point::max())
     {
@@ -1373,13 +1716,19 @@ private:
     uint32_t _next_seq = 0;
     bool _poisoned = false;
     bool _iq_fault = false;
+    bool _flash_fault = false;
+    unsigned _board_services_abi = 0;
     bool _stream_active = false;
     bool _tx_active = false;
     uint32_t _initialized_rate_hz = 0;
     uint32_t _stream_rate_hz = 0, _tx_rate_hz = 0;
     uint32_t _stream_mask = 1, _tx_mask = 1;
     bool _stream_internal_write = false;
+    std::optional<uint32_t> _pending_clock_epoch;
+    std::optional<uint32_t> _sample_time_epoch;
+    std::optional<U230TimeToken> _sample_time_pending;
     std::optional<std::array<uint16_t, 3>> _rf_level_write_addresses;
+    bool _rf_tuning = false;
     std::recursive_mutex _transaction_mutex;
     U230ControlInfo _info{};
 #ifndef U230_CONTROL_ONLY_TEST
@@ -1422,13 +1771,27 @@ U230RxStreamReport U230ControlDevice::receiveRxUntilStopped(const U230RxStreamOp
     const U230RxPacketConsumer& consume, const std::function<void()>& on_armed)
 {
     if (!should_stop) throw std::invalid_argument("U230 continuous RX requires a stop predicate");
-    return _impl->receive_rx_stream(options, consume, should_stop, stop_timeout, on_armed);
+    std::function<void(U230RxTimebase)> callback;
+    if (on_armed) callback = [&on_armed](U230RxTimebase) { on_armed(); };
+    // Keep the original callback path free of time snapshot transactions.
+    return _impl->receive_rx_stream(options, consume, should_stop, stop_timeout, callback, false);
+}
+
+U230RxStreamReport U230ControlDevice::receiveRxUntilStoppedWithTimebase(const U230RxStreamOptions& options,
+    const std::function<bool()>& should_stop, std::chrono::milliseconds stop_timeout,
+    const U230RxPacketConsumer& consume, const std::function<void(U230RxTimebase)>& on_armed)
+{
+    if (!should_stop || options.packet_count || !on_armed) throw std::invalid_argument("invalid U230 RX session options");
+    return _impl->receive_rx_stream(options, consume, should_stop, stop_timeout, on_armed, true);
 }
 
 std::vector<uint8_t> U230ControlDevice::captureRx0(uint32_t samples,uint32_t packet_bytes,uint32_t rate) { return _impl->capture_rx0(samples,packet_bytes,rate); }
 #ifndef U230_CONTROL_ONLY_TEST
 U230RfConfiguration U230ControlDevice::getRfConfiguration() { return _impl->get_rf_configuration(); }
 U230RfConfiguration U230ControlDevice::configureRf(const U230RfConfiguration& value) { return _impl->configure_rf(value); }
+U230RfConfiguration U230ControlDevice::tuneRfWithActiveStream(const U230RfConfiguration& value) {
+    return _impl->configure_rf(value, true);
+}
 int32_t U230ControlDevice::setRxGain(size_t channel, int32_t gain_db) { return _impl->set_rx_gain(channel, gain_db); }
 uint32_t U230ControlDevice::setTxAttenuation(size_t channel, uint32_t attenuation_mdB) { return _impl->set_tx_attenuation(channel, attenuation_mdB); }
 U230RfStreamReport U230ControlDevice::configureRfStream(const U230RfStreamOptions& options) { return _impl->configure_rf_stream(options); }
@@ -1438,13 +1801,16 @@ U230Ad9361Report U230ControlDevice::initializeAd9361(const U230Ad9361Options& op
 const U230ControlInfo& U230ControlDevice::info() const { return _impl->info(); }
 U230StreamCapabilities U230ControlDevice::getStreamCapabilities() { return _impl->stream_capabilities(); }
 U230TimeSnapshot U230ControlDevice::getTimeSnapshot() { return _impl->time_operation(1); }
+U230TimeSnapshot U230ControlDevice::getTimeSnapshotWithRate(bool& rate_valid) {
+    return _impl->get_time_with_rate(rate_valid);
+}
 uint64_t U230ControlDevice::getTimeNow() { return getTimeSnapshot().tick; }
 uint64_t U230ControlDevice::getTimeLastPps() {
     const auto snapshot = getTimeSnapshot();
     if (!snapshot.last_pps_valid) throw std::runtime_error("no PPS observed for selected U230 source");
     return snapshot.last_pps_tick;
 }
-void U230ControlDevice::setTimeNow(uint64_t tick) { (void)_impl->time_operation(2,tick); }
+void U230ControlDevice::setTimeNow(uint64_t tick) { _impl->set_sample_time_now(tick); }
 void U230ControlDevice::setTimeNextPps(uint64_t tick) { (void)_impl->time_operation(3,tick); }
 void U230ControlDevice::cancelTimeNextPps() { (void)_impl->time_operation(4); }
 void U230ControlDevice::setPpsSource(U230PpsSource source) { (void)_impl->time_operation(5,0,source); }
@@ -1498,6 +1864,17 @@ uint32_t U230ControlDevice::peek(uint32_t address) { return _impl->peek(address)
 void U230ControlDevice::poke(uint32_t address, uint32_t value) { _impl->poke(address, value); }
 uint8_t U230ControlDevice::readSpi8(uint16_t address) { return _impl->read_spi(address); }
 void U230ControlDevice::writeSpi8(uint16_t address, uint8_t value) { _impl->write_spi(address, value); }
+U230FlashRegion U230ControlDevice::getFlashWriteRegion() { return _impl->flash_write_region(); }
+void U230ControlDevice::programFlash(uint32_t address, const std::vector<uint8_t>& image)
+{ _impl->program_flash(address, image); }
+U230GpsUart U230ControlDevice::readGpsUart(size_t max_bytes, bool clear_errors)
+{ return _impl->read_gps_uart(max_bytes, clear_errors); }
+
+std::vector<uint8_t> U230ControlDevice::readFlash(U230FlashRead operation, uint32_t address, uint32_t length)
+{
+    return _impl->read_flash(operation, address, length);
+}
+
 uint32_t U230ControlDevice::readAxi32(uint32_t address) { return _impl->read_axi(address); }
 void U230ControlDevice::writeAxi32(uint32_t address, uint32_t value) { _impl->write_axi(address, value); }
 

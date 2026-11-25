@@ -6,6 +6,7 @@
 
 #include "sdr/api/Device.hpp"
 #include "sdr/api/DeviceCapabilities.hpp"
+#include "sdr/api/U230ControlDevice.hpp"
 #include "sdr/api/U230TxStreamer.hpp"
 #include "src/driver/U230/u230_discovery.hpp"
 
@@ -335,22 +336,10 @@ public:
             throw std::invalid_argument("U230 frequency out of range");
         const auto lo = static_cast<uint64_t>(std::round(frequency / 2) * 2);
         std::lock_guard<std::mutex> lifecycle(_lifecycle_mutex);
-        require_tx_idle();
-        if (direction == SOAPY_SDR_TX) {
-            if (lo != _device->get_tx_freq(channel)) _device->set_tx_freq(lo, channel);
-            return;
-        }
-        if (lo == _device->get_rx_freq(channel)) return;
-        const bool restart = _active;
-        if (restart) {
-            _active = false;
-            _rx->_stop();
-        }
-        _device->set_rx_freq(lo, channel);
-        if (restart) {
-            _rx->_start();
-            _active = true;
-        }
+        apply_at_tx_packet_boundary([&] {
+            if (direction == SOAPY_SDR_TX) _device->set_tx_freq(lo, channel);
+            else _device->set_rx_freq(lo, channel);
+        }, [&] { return getFrequency(direction, channel, name) == lo; });
     }
     double getFrequency(int direction, size_t channel) const override { return getFrequency(direction, channel, "RF"); }
     double getFrequency(int direction, size_t channel, const std::string& name) const override
@@ -373,8 +362,8 @@ public:
     {
         check_channel(direction, channel);
         std::lock_guard<std::mutex> lifecycle(_lifecycle_mutex);
-        require_tx_idle();
-        _device->setSampleRate(rate);
+        apply_at_tx_packet_boundary([&] { _device->setSampleRate(rate); },
+                                    [&] { return _device->getSampleRate() == rate; });
     }
     std::vector<std::string> listGains(int direction, size_t channel) const override
     {
@@ -435,11 +424,12 @@ public:
         if (!std::isfinite(bandwidth) || bandwidth < 200000 || bandwidth > 56000000)
             throw std::invalid_argument("U230 bandwidth out of range");
         std::lock_guard<std::mutex> lifecycle(_lifecycle_mutex);
-        require_tx_idle();
         auto config = _caps.getRfConfiguration();
         auto& selected = direction == SOAPY_SDR_RX ? config.rx_bandwidth_hz : config.tx_bandwidth_hz;
-        selected = static_cast<uint32_t>(std::round(bandwidth));
-        _caps.configureRf(config);
+        const auto requested = static_cast<uint32_t>(std::round(bandwidth));
+        if (selected == requested) return;
+        selected = requested;
+        apply_at_tx_packet_boundary([&] { _caps.configureRf(config); }, [] { return false; });
     }
     SoapySDR::RangeList getBandwidthRange(int direction, size_t channel) const override
     {
@@ -448,6 +438,24 @@ public:
     }
 
 private:
+    // RF changes can settle and restart TX. Serialize with the Soapy packet
+    // assembler so already accepted samples keep their original RF settings.
+    // The caller holds _lifecycle_mutex and writeStream never acquires it.
+    template<class Change, class Unchanged>
+    void apply_at_tx_packet_boundary(Change change, Unchanged unchanged)
+    {
+        if (_tx && _tx->active) {
+            std::lock_guard<std::mutex> write(_tx->write_mutex);
+            if (_tx->partial) {
+                if (unchanged()) return;
+                throw api::U230StateError("U230 RF change requires completing the partial TX packet");
+            }
+            change();
+            return;
+        }
+        change();
+    }
+
     static int stream_error(const std::exception& error)
     {
         SoapySDR::logf(SOAPY_SDR_ERROR, "U230 stream: %s", error.what());
@@ -459,23 +467,21 @@ private:
         catch (const std::exception& e) { return stream_error(e); }
         return 0;
     }
-    void require_tx_idle() const
-    {
-        if (_tx && _tx->active) throw std::runtime_error("stop U230 TX before changing RF configuration");
-    }
     static int stop_tx(TxStream& tx)
     {
         if (!tx.active.exchange(false)) return 0;
         int result = 0;
         try {
             tx.streamer->set_stream_tx_stop();
-            const auto report = api::queryU230TxStreamer(*tx.streamer)->playback_report();
+            const auto& native = *api::queryU230TxStreamer(*tx.streamer);
+            const auto report = native.playback_report();
             SoapySDR::logf(SOAPY_SDR_DEBUG,
-                "U230 TX playback verified: packets=%llu samples_per_channel=%llu first=%llu last=%llu",
+                "U230 TX final session: packets=%llu samples_per_channel=%llu first=%llu last=%llu total_samples=%llu",
                 static_cast<unsigned long long>(report.packets),
                 static_cast<unsigned long long>(report.samples_per_channel),
                 static_cast<unsigned long long>(report.first_tick),
-                static_cast<unsigned long long>(report.last_tick));
+                static_cast<unsigned long long>(report.last_tick),
+                static_cast<unsigned long long>(native.total_played_samples()));
         }
         catch (const std::exception& e) { result = stream_error(e); }
         std::lock_guard<std::mutex> lock(tx.write_mutex);

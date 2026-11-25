@@ -1,6 +1,8 @@
 #include <gnuradio/iqtaxi/u230_blocks.h>
 #include <gnuradio/io_signature.h>
+#include <pmt/pmt.h>
 #include "include/sdr/api/DeviceCapabilities.hpp"
+#include "include/sdr/api/U230RxStreamer.hpp"
 #include "include/sdr/api/U230TxStreamer.hpp"
 #if IQTAXI_GR_U230
 #include "src/driver/U230/u230_discovery.hpp"
@@ -9,6 +11,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
+#include <system_error>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -123,20 +127,65 @@ public:
             }
             if (tx) {
                 config.tx_lo_hz = tx->lo;
+                config.tx_bandwidth_hz = tx->applied_rate ? tx->bandwidth : common.bandwidth;
                 config.tx_attenuation_mdB = tx->attenuation;
             }
             const auto applied = caps.configureRf(config);
+            if (rx) {
+                // Establish an epoch before the first direction starts if a
+                // retained session changed rates or the device is new.
+                try {
+                    if (!caps.getTimeContext().rate_valid) caps.setTimeNow(0);
+                } catch (const std::system_error& e) {
+                    if (e.code() != std::errc::operation_not_supported) throw;
+                }
+            }
             if (rx && applied.rx_bandwidth_hz != rx->bandwidth)
                 throw std::runtime_error("U230 RF readback differs from flowgraph settings");
             if (rx) {
                 rx->applied_lo = applied.rx_lo_hz;
                 rx->applied_rate = applied.sample_rate_hz;
             }
-            if (tx) tx->applied_lo = applied.tx_lo_hz;
+            if (tx) {
+                tx->applied_lo = applied.tx_lo_hz;
+                tx->applied_rate = applied.sample_rate_hz;
+                tx->bandwidth = applied.tx_bandwidth_hz;
+            }
         } catch (...) {
             close_if_idle();
             throw;
         }
+    }
+
+    void configure_tuning(double rate, double rx_lo, double tx_lo, double rx_bw, double tx_bw)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto rx = requested[0].lock();
+        const auto tx = requested[1].lock();
+        if (!device || !rx || !tx || !active[0] || !active[1])
+            throw std::runtime_error("U230 tuning requires the running duplex flowgraph");
+
+        settings new_rx = *rx;
+        settings new_tx = *tx;
+        new_rx.tune(rate, rx_lo, 70e6, rx_bw);
+        new_tx.tune(rate, tx_lo, 47e6, tx_bw);
+        auto& caps = *api::queryU230Capabilities(*device);
+        auto request = caps.getRfConfiguration();
+        request.sample_rate_hz = new_rx.rate;
+        request.rx_lo_hz = new_rx.lo;
+        request.tx_lo_hz = new_tx.lo;
+        request.rx_bandwidth_hz = new_rx.bandwidth;
+        request.tx_bandwidth_hz = new_tx.bandwidth;
+        const auto applied = caps.configureRf(request);
+        rx->rate = tx->rate = new_rx.rate;
+        rx->lo = new_rx.lo;
+        tx->lo = new_tx.lo;
+        rx->bandwidth = applied.rx_bandwidth_hz;
+        tx->bandwidth = applied.tx_bandwidth_hz;
+        rx->applied_rate = applied.sample_rate_hz;
+        rx->applied_lo = applied.rx_lo_hz;
+        tx->applied_lo = applied.tx_lo_hz;
+        tx->applied_rate = applied.sample_rate_hz;
     }
 
     void close_if_idle()
@@ -232,6 +281,12 @@ public:
         config->tune(rate, lo, 70e6, bandwidth);
     }
 
+    void configure_tuning(double rate, double rx_lo, double tx_lo,
+                          double rx_bandwidth, double tx_bandwidth) override
+    {
+        shared->configure_tuning(rate, rx_lo, tx_lo, rx_bandwidth, tx_bandwidth);
+    }
+
     void retain_rf_for_retune(bool enable) override
     {
         std::lock_guard<std::mutex> lock(shared->mutex);
@@ -266,9 +321,12 @@ public:
         received = 0;
         gaps = 0;
         have_tick = false;
+        gap_pending = false;
+        time_pending = true;
         try {
             shared->open();
             stream = shared->rx_stream;
+            metadata_stream = api::queryU230RxStreamer(*stream);
             stream->set_rx_enable_chan(config->mask);
             stream->set_sample_format(MICRORF_FORMAT_FLOAT32);
             stream->_start();
@@ -305,15 +363,38 @@ public:
             // inputless block can make the GNU Radio scheduler sleep.
             for (unsigned attempt = 0; attempt < 4; ++attempt) {
                 int flags = 0;
-                uint64_t tick = 0;
-                const auto n = stream->recv_from_fifo_ticks(out.data(), count, flags, tick, 20000);
+                api::U230RxMetadata metadata;
+                const auto n = metadata_stream ?
+                    metadata_stream->recv_with_metadata(out.data(), count, flags, metadata, 20000) :
+                    stream->recv_from_fifo_ticks(out.data(), count, flags, metadata.first_tick, 20000);
+                const auto tick = metadata.first_tick;
                 if (flags || (n && have_tick && tick != next_tick)) {
                     if (gaps.fetch_add(1, std::memory_order_relaxed) == 0)
-                        std::cerr << (flags ? "IQTAXI U230 RX FIFO overflow\n"
+                        std::cerr << (flags ? "IQTAXI U230 RX sample discontinuity\n"
                                             : "IQTAXI U230 RX sample timestamp discontinuity\n");
                     have_tick = false;
+                    gap_pending = true;
+                    time_pending = true;
                 }
                 if (n) {
+                    // An explicit gap notification can carry no samples. Mark
+                    // the first item that is actually delivered after it.
+                    if (gap_pending) {
+                        static const auto key = pmt::intern("iqtaxi_rx_gap");
+                        const auto first_tick = pmt::from_uint64(tick);
+                        for (size_t port = 0; port < out.size(); ++port)
+                            add_item_tag(port, nitems_written(port), key, first_tick);
+                        gap_pending = false;
+                    }
+                    if (time_pending && metadata.timebase.rate_valid) {
+                        static const auto key = pmt::intern("rx_time");
+                        const auto rate = metadata.sample_rate_hz;
+                        const auto time = pmt::make_tuple(pmt::from_uint64(tick / rate),
+                                                          pmt::from_double(double(tick % rate) / rate));
+                        for (size_t port = 0; port < out.size(); ++port)
+                            add_item_tag(port, nitems_written(port), key, time);
+                        time_pending = false;
+                    }
                     next_tick = tick + n;
                     have_tick = true;
                     received.fetch_add(n, std::memory_order_relaxed);
@@ -358,10 +439,12 @@ private:
     const std::shared_ptr<session> shared;
     const std::shared_ptr<settings> config;
     api::rx_streamer::sptr stream;
+    api::U230RxStreamer* metadata_stream = nullptr;
     std::atomic<uint64_t> received{0}, gaps{0};
     std::atomic<bool> error{false};
     uint64_t next_tick = 0;
     bool have_tick = false;
+    bool gap_pending = false, time_pending = true;
 };
 
 class tx_impl final : public u230_tx_sink
@@ -389,7 +472,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(shared->mutex);
         if (!shared->can_configure_idle()) throw std::runtime_error("Stop the U230 flowgraph before changing TX RF settings");
-        config->tune(rate, lo, 47e6, 3000000);
+        config->tune(rate, lo, 47e6, config->bandwidth);
     }
 
     uint64_t accepted_samples() const override { return accepted.load(std::memory_order_relaxed); }
@@ -439,7 +522,7 @@ public:
         try {
             stream->set_stream_tx_stop();
             if (accepted_samples()) {
-                played = native->playback_report().samples_per_channel;
+                played = native->total_played_samples();
                 if (played_samples() != accepted_samples())
                     throw std::runtime_error("FPGA playback count differs from accepted samples");
             }

@@ -26,6 +26,8 @@ public:
     // Bracket a settled duplex restart while retaining the AD9361 context.
     virtual void retain_rf_for_retune(bool enable) = 0;
     virtual uint32_t applied_sample_rate() const = 0;
+    virtual void configure_tuning(double rate, double rx_lo, double tx_lo,
+                                  double rx_bandwidth, double tx_bandwidth) = 0;
 };
 
 class IQTAXI_API u230_tx_sink : virtual public gr::sync_block

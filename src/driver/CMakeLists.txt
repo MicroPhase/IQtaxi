@@ -17,6 +17,11 @@ else()
         list(FILTER TRANSPORT_SOURCES EXCLUDE REGEX "/U230/")
     endif()
     add_library(sdr_driver SHARED ${TRANSPORT_SOURCES})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Older IQTAXI UHD modules export weak copies of inline transport methods.
+        # Keep the inline implementations local to their matching stream layouts.
+        set_target_properties(sdr_driver PROPERTIES VISIBILITY_INLINES_HIDDEN ON)
+    endif()
     set_target_properties(sdr_driver PROPERTIES
         VERSION 1.0.0
         SOVERSION 1

@@ -25,9 +25,9 @@ export IQTAXI_BUILD_DIR="$PWD/build/u230-grc"
 ./src/gnuradio/run_u230_grc.sh "$PWD/src/gnuradio/u230_gui_1r1t.grc"
 ```
 
-日常使用 2R2T 时，打开 `u230_gui_2r2t_simple.grc`。它由 1R1T 示例另存而来，两路 RX 各接一个并排的 Qt GUI 综合显示，同一个基带单音源接到两个 TX 输入。已测的系统安装样例位于 `/usr/local/share/gnuradio/examples/iqtaxi/u230_gui_2r2t_simple.grc`，使用 61.44 MS/s、RX/TX 中心频率 1860 MHz、RX 带宽 56 MHz。Git 中的 1R1T 和简洁 2R2T 示例默认 TX **Muted**。本地流图可以保存不同的 TX 模式，做静音测试前请核对 TX Mode。
+日常使用 2R2T 时，打开 `u230_gui_2r2t_simple.grc`。它由 1R1T 示例另存而来，两路 RX 各接一个并排的 Qt GUI 综合显示，同一个基带单音源接到两个 TX 输入。工作区的 1R1T、简洁 2R2T 和新建 U230 TX 块默认使用 **RF**。运行前请确认发射频率、衰减及台架接线；纯接收或数字回归请使用 RX-only 流图或显式选择 **Muted**。已保存的流图保留各自的 TX Mode，系统安装目录不随工作区自动更新。
 
-示例自带的 **RF tuning** 回调可分别设置 RX 和 TX 的中心频率以及两者共用的采样率。步进或确认输入后自动调谐，连续输入会合并。调谐时先结算两侧 DMA，再使用同一 AD9361 会话恢复收发。采样率切换复用初始化选出的 LVDS 延时，并核对延时寄存器和 RX/TX 采样率读回。调谐期间采集和播放会短暂停顿，恢复后频谱采用硬件读回的 RX 中心频率。RX 带宽仍由启动设置决定。把原生块拖入自定义流图不会自动获得这一套回调。
+示例的 **RF tuning** 控件支持独立 RX/TX 中心频率、独立 RX/TX 带宽和共用采样率。输入确认或步进后自动应用，连续输入会合并。无需停止流图。小幅调频可保持 DMA 运行，带宽校准、采样率切换及需要校准的调频会在 IQTAXI 内部结算并恢复流，期间样本可能间断。采样率切换复用初始化选出的 LVDS 延时，显示和基带信号源使用应用后的采样率。自定义流图可调用 U230 RX 块的 `configure_tuning()` 配置同一双工会话。
 
 主窗口显示 RX 频谱与 I/Q 时域波形。**RF levels** 中的 RX 增益和 TX 衰减按通道独立设置。步进或确认输入后立即在线写入并核对硬件读回，RX/TX DMA 持续运行。RX 增益范围为 `0–62 dB`。TX 衰减范围为 `0–89.75 dB`，单位步长为 `0.25 dB`。TX 为 **Muted** 时，界面将衰减固定在最大值。**TX baseband tone** 可调基带单音，**RF** 模式会把它送往实际射频路径。
 
@@ -61,9 +61,22 @@ QT_QPA_PLATFORM=offscreen ./src/gnuradio/run_u230_grc.sh -- /usr/bin/python3 \
   tests/u230_grc_duplex_hw.py --seconds 60 --repeat 2
 ```
 
-测试从 GRC 生成流图，在 2R2T、61.44 MS/s 和 TX Muted 模式下运行频谱与时域窗口。验收检查 RX 时间戳连续性、实际吞吐、双端口样本计数，以及 STOP 时 FPGA 的 TX 实际播放计数。
+测试先将 GRC 流图复制到临时目录并显式设置 TX Muted，不使用日常流图的 TX 默认值。默认在 2R2T、61.44 MS/s 下运行频谱与时域窗口。验收检查 RX 时间戳连续性、实际吞吐、双端口样本计数，以及 STOP 时 FPGA 的 TX 实际播放计数。
 
-[原生块三轮 60 秒记录](../verification/u230/iqtaxi-integration-20261117/grc-native-2052203c-20261123/README.md)与[简洁流图 FFT 切换成功及失败记录](../verification/u230/iqtaxi-integration-20261117/grc-simple-2052203c-20261123/README.md)分别归档。这些结果不是 60 分钟压力或实际 RF 发射验收。原生块尚无完整 `rx_time`/间断标签、定时与任意突发支持。
+[原生块三轮 60 秒记录](../verification/u230/iqtaxi-integration-20261117/grc-native-2052203c-20261123/README.md)与[简洁流图 FFT 切换成功及失败记录](../verification/u230/iqtaxi-integration-20261117/grc-simple-2052203c-20261123/README.md)分别归档。
+
+## RX 间断标签
+
+原生 U230 RX Source 在检测到间断后，为每个输出端口的第一个恢复样本添加 `iqtaxi_rx_gap`。标签值是该样本的 FPGA 原始 tick，类型为 PMT `uint64`。下游可以按标签位置分段录制或重置处理状态。连续出现的间断通知如果没有交付任何样本，会共用下一个恢复点的标签。`rx_gaps()` 仍返回检测到的间断次数。时间基准有效时，原生 RX Source 同时在首样本和间断恢复点添加标准 `rx_time`。标签包含设备整秒和小数秒。首次起流或在改速后停流重开时，流图在两方向空闲时建立时间基准。运行中改速后仍有 `iqtaxi_rx_gap`，此时暂停生成 `rx_time`，直到重开并建立时间基准。定时启动和任意长度突发另行跟踪。
+
+在 FPGA `0x2052203c` 上用 TX `Muted` 测试了 mask 1、2、3，每轮在线将采样率从 4 MS/s 改为 7.68 MS/s。RX 恢复后各端口均收到一个标签，mask 3 两路的标签位置和 tick 一致，TX 接受数与实际播放数一致。
+
+```bash
+for mask in 1 2 3; do
+    ./src/gnuradio/run_u230_grc.sh -- /usr/bin/python3 tests/u230_gr_rx_gap_hw.py --mask "$mask" || break
+done
+./src/gnuradio/run_u230_grc.sh -- /usr/bin/python3 tests/u230_gr_rx_gap_hw.py --overflow
+```
 
 ## Gqrx 接收
 

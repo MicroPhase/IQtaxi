@@ -1,4 +1,6 @@
 #include "u230_device_capabilities.hpp"
+#include "u230_gps_rmc.hpp"
+#include <thread>
 #include <stdexcept>
 #include <atomic>
 #include <limits>
@@ -25,29 +27,28 @@ api::U230Ad9361Report u230_device_capabilities::initializeRf(const api::U230Ad93
     try {
         const auto result=_control->initializeAd9361(options);
         ++_generation; _rate=result.sample_rate_hz;
-        _time_rate_valid=false; _pending_time.reset(); _time_request_id=0;
+        _pending_time.reset(); _time_request_id=0;
         return result;
     } catch(const api::U230StateError&) {throw;}
       catch(const std::invalid_argument&) {throw;}
-      catch(...) {++_generation;_rate=0;_time_rate_valid=false;_pending_time.reset(); _time_request_id=0;throw;}
+      catch(...) {++_generation;_rate=0;_pending_time.reset(); _time_request_id=0;throw;}
 }
 api::U230RfConfiguration u230_device_capabilities::getRfConfiguration() {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     try {return _control->getRfConfiguration();}
     catch(const api::U230StateError&) {throw;}
-    catch(...) {++_generation;_rate=0;_time_rate_valid=false;_pending_time.reset(); _time_request_id=0;throw;}
+    catch(...) {++_generation;_rate=0;_pending_time.reset(); _time_request_id=0;throw;}
 }
 api::U230RfConfiguration u230_device_capabilities::configureRf(const api::U230RfConfiguration& config) {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     try {
         const auto result=_control->configureRf(config);
         ++_generation;
-        if (_rate!=result.sample_rate_hz) _time_rate_valid=false;
         _rate=result.sample_rate_hz;_pending_time.reset(); _time_request_id=0;
         return result;
     } catch(const api::U230StateError&) {throw;}
       catch(const std::invalid_argument&) {throw;}
-      catch(...) {++_generation;_rate=0;_time_rate_valid=false;_pending_time.reset(); _time_request_id=0;throw;}
+      catch(...) {++_generation;_rate=0;_pending_time.reset(); _time_request_id=0;throw;}
 }
 int32_t u230_device_capabilities::setRxGain(size_t channel, int32_t gain_db) {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
@@ -57,23 +58,54 @@ uint32_t u230_device_capabilities::setTxAttenuation(size_t channel, uint32_t att
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     return _control->setTxAttenuation(channel, attenuation_mdB);
 }
+std::string u230_device_capabilities::readGpsRmc()
+{
+    std::lock_guard<std::mutex> lock(_gps_mutex);
+    try {
+        // Discard stale bytes accumulated before this request.
+        (void)_control->readGpsUart(512, true);
+    } catch (const std::system_error& error) {
+        if (error.code() == std::errc::operation_not_supported) return {};
+        throw;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2200);
+    std::string line;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto sample = _control->readGpsUart(32);
+        if (sample.overflow || sample.framing_error) return {};
+        for (const auto byte : sample.bytes) {
+            if (byte == '$') {
+                line = "$";
+            } else if (byte == '\r' || byte == '\n') {
+                if (u230::valid_rmc(line)) return line;
+                line.clear();
+            } else if (!line.empty() && line.size() < 128) {
+                line.push_back(static_cast<char>(byte));
+            } else {
+                line.clear();
+            }
+        }
+        if (sample.bytes.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return {};
+}
+
 api::U230TimeContext u230_device_capabilities::getTimeContext() {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
-    const auto s = _control->getTimeSnapshot();
+    bool rate_valid = false;
+    const auto s = _control->getTimeSnapshotWithRate(rate_valid);
     if (_pending_time && _pending_time->configuration_generation == _generation &&
         s.applied_count == _pending_time->application.applied_count &&
         s.applied_epoch == _pending_time->application.epoch &&
         s.applied_tick == _pending_time->application.target_tick) {
-        _time_rate_valid = _rate != 0;
         _pending_time.reset();
     }
-    return {s, _generation, _rate, _time_rate_valid};
+    return {s, _generation, _rate, rate_valid && _rate != 0};
 }
 uint64_t u230_device_capabilities::getTimeLastPps() { return _control->getTimeLastPps(); }
 void u230_device_capabilities::setTimeNow(uint64_t tick) {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     _control->setTimeNow(tick);
-    _time_rate_valid = _rate != 0;
     _pending_time.reset(); _time_request_id=0;
 }
 api::U230TimePlan u230_device_capabilities::armTimeNextPps(uint64_t tick) {

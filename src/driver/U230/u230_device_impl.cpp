@@ -2,6 +2,7 @@
 #include "u230_discovery.hpp"
 #include "u230_rx_streamer.hpp"
 #include "u230_tx_streamer.hpp"
+#include "u230_ad9361_controller.hpp"
 
 #include <stdexcept>
 #include <cmath>
@@ -41,9 +42,9 @@ api::rx_streamer::sptr u230_device_impl::get_rx_stream()
     if (!caps.finite_rx || !(caps.rx_features & 0x4000)) unsupported("RX streamer");
     auto stream = std::make_shared<u230_rx_streamer>(
         [control = _control](const auto& options, const auto& stop, const auto& consume, const auto& armed) {
-            control->receiveRxUntilStopped(options, stop, std::chrono::milliseconds(1000), consume, armed);
+            control->receiveRxUntilStoppedWithTimebase(options, stop, std::chrono::milliseconds(1000), consume, armed);
         },
-        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2);
+        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2, 4096, _stream_lifecycle);
     _rx_stream = stream;
     return stream;
 #else
@@ -61,7 +62,7 @@ api::tx_streamer::sptr u230_device_impl::get_tx_stream()
         [control = _control](const auto& options, const auto& source) {
             return control->transmitTxUntilDrained(options, std::chrono::milliseconds(1000), source);
         },
-        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2);
+        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2, 4096, 2048, _stream_lifecycle);
     _tx_stream = stream;
     return stream;
 #else
@@ -86,6 +87,49 @@ void u230_device_impl::setSampleRate(double rate) {
         throw std::invalid_argument("U230 sample rate requires an integer 2083334..61440000 Hz");
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     auto config=getRfConfiguration();config.sample_rate_hz=static_cast<uint32_t>(rate);configureRf(config);
+}
+api::U230RfConfiguration u230_device_impl::configureRf(const api::U230RfConfiguration& config)
+{
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_stream_lifecycle);
+    const auto rx = _rx_stream.lock();
+    const auto tx = _tx_stream.lock();
+    const bool restart_rx = rx && rx->running();
+    const bool restart_tx = tx && tx->running();
+    if (!restart_rx && !restart_tx) return u230_device_capabilities::configureRf(config);
+    try {
+        return _control->tuneRfWithActiveStream(config);
+    } catch (const u230_rf_reconfigure_required&) {
+        // This signal is raised before the controller writes any RF register.
+    }
+
+    if (restart_rx && rx->awaiting_timed_start())
+        throw api::U230StateError("U230 RF reconfiguration would cancel a pending timed RX start");
+
+    // A worker still pre-filling TX can have no active DMA yet. STOP joins it
+    // before changing the clock and settles every accepted complete packet.
+    std::exception_ptr stop_error;
+    if (restart_tx) {
+        try { tx->set_stream_tx_stop(); }
+        catch (...) { stop_error = std::current_exception(); }
+    }
+    if (restart_rx) {
+        try { rx->_stop(); }
+        catch (...) { if (!stop_error) stop_error = std::current_exception(); }
+    }
+    if (stop_error) std::rethrow_exception(stop_error);
+    const auto applied = u230_device_capabilities::configureRf(config);
+    if (restart_rx) rx->start_after_reconfigure();
+    try {
+        if (restart_tx) tx->start_after_reconfigure();
+    } catch (...) {
+        if (restart_rx) {
+            try { rx->_stop(); }
+            catch (...) {} // The stream retains its DMA fault state.
+        }
+        throw;
+    }
+    return applied;
 }
 void u230_device_impl::set_rx_freq(uint64_t frequency, size_t channel) {
     validate_channel(channel);

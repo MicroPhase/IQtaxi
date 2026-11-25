@@ -7,6 +7,7 @@
 #include "U230StreamCapabilities.hpp"
 #include <chrono>
 #include <functional>
+#include <string>
 namespace sdr { namespace api {
 struct U230TimeContext {
     U230TimeSnapshot snapshot;
@@ -40,6 +41,9 @@ public:
     virtual std::vector<U230PpsSource> getTimeSources() = 0;
     virtual U230ClockSource getClockSource() = 0;
     virtual U230PpsSource getTimeSource() = 0;
+    // While idle, select the reference and reload the current device tick
+    // into the new epoch. Keeps the PPS source and returns the reference
+    // generation. Use getReferenceStatus() to check lock separately.
     virtual uint32_t setClockSource(U230ClockSource) = 0;
     virtual void setTimeSource(U230PpsSource) = 0;
     virtual uint32_t setSyncSource(const U230ReferenceConfig&, U230PpsSource) = 0;
@@ -75,6 +79,16 @@ public:
 };
 inline U230TxAttenuationControl* queryU230TxAttenuationControl(Device& device) noexcept {
     return dynamic_cast<U230TxAttenuationControl*>(&device);
+}
+class API_EXPORT U230GpsControl {
+public:
+    virtual ~U230GpsControl() = default;
+    // Returns a fresh, checksum-validated RMC sentence or an empty string.
+    // The sentence has its own validity flag. It does not identify a PPS edge.
+    virtual std::string readGpsRmc() = 0;
+};
+inline U230GpsControl* queryU230GpsControl(Device& device) noexcept {
+    return dynamic_cast<U230GpsControl*>(&device);
 }
 }} // namespace sdr::api
 #endif

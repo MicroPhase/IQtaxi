@@ -52,6 +52,8 @@ Soapy 使用 `driver=U230_PCIE,device=U230,addr=0`。发现结果必须经过 GE
 - `getTimeContext()`返回snapshot/rate/configuration_generation/rate_valid；`getTimeLastPps()`、`setTimeNow(tick)`、`armTimeNextPps(tick)`、`waitTimeApplied(plan,milliseconds,cancelled)`、`cancelTimeNextPps()`。
 - `getClockSources/getTimeSources/getClockSource/getTimeSource/setClockSource/setTimeSource/setSyncSource/getReferenceStatus/waitReferenceLocked`保留现U230独立枚举，不经E-series reference。
 
+**2026-11-23 在线 RF 扩展。** 公共 `Device` 的连续 streamer 共享配置和启停锁。独立的两向 LO 在无需校准时沿用现有 DMA。带宽、共享采样率及需要校准的 LO 更新先收尾活动会话，再应用并读回 RF 参数，最后用原句柄恢复。每通道电平继续通过独立 setter 更新。RX 元数据报告重开间断，TX 播放报告以单个硬件会话为单位，`total_played_samples()` 汇总同一应用会话的已结算段。采样率更新复用初始化的 LVDS 延时并使旧时基换算失效。控制或重开失败向应用抛出异常，旧配置的自动恢复仍待实现。[在线 RF 控制实测](/home/wcc/wcc_demo/pcie_checkpoints/u230-2052203c-iqtaxi-20261123/live-rf-EuELiU/README.md)
+
 plan包含硬件application token、配置代次和主机会话request_id，防止取消后相同目标重armed的token别名。每次成功RF配置推进代次；初始化/率变化/应用故障使time-rate无效。等待timeout/cancel不取消硬件；等待不持有配置锁跨轮询。
 
 `invalid_argument`为参数/范围/量化错误；`U230StateError`为RF应用前busy/armed/未初始化拒绝；其他runtime/传输/协议错误不能缓存成成功，应用失败使RF not-ready并尽力静音，若静音失败保留诊断。旧无符号/整数dB接口不能表达的signed gain/分数dB读回抛range_error。完整签名/使用与验证边界见[公共能力说明](../../U230_CAPABILITIES.md)。
@@ -107,7 +109,7 @@ Gqrx 属于单独端到端验收：记录实际可执行文件、已装 Soapy/�
 
 ### UHD
 
-后续单独实施，用相同能力层提供时间/stream command/async event；不在本阶段通过设置“支持UHD”标记虚报完成。
+2026-11-24 的 [U230 UHD 候选](../../U230_UHD.md)在现有模块中独立注册 U230，通过公共能力层和原生 streamer 提供 RF 控制和即时连续收发。完整时间、定时 stream command 和 TX async event 单独跟踪，未实现的语义不伪造。
 
 ## 7. 验收与文档同步
 
