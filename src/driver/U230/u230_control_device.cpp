@@ -7,7 +7,7 @@
 #ifndef U230_CONTROL_ONLY_TEST
 #include "u230_ad9361_controller.hpp"
 #endif
-#include <v3pcie.h>
+#include <ant_pcie.h>
 
 #include <array>
 #include <algorithm>
@@ -73,7 +73,7 @@ public:
         errno = 0;
         _fpga.reset(fpga_open(fpga_id));
         try {
-            if (!_fpga) throw U230AccessError(errno, "open v3pcie FPGA " + std::to_string(fpga_id));
+            if (!_fpga) throw U230AccessError(errno, "open ant_pcie FPGA " + std::to_string(fpga_id));
             identify();
         } catch (...) {
             release_lock();

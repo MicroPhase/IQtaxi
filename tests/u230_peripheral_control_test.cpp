@@ -1,5 +1,5 @@
 #include "sdr/api/U230ControlDevice.hpp"
-#include <v3pcie.h>
+#include <ant_pcie.h>
 #include "../src/driver/U230/u230_iq_protocol.hpp"
 #include "../src/driver/U230/u230_gps_rmc.hpp"
 
@@ -20,7 +20,7 @@
 #include <vector>
 #include <unistd.h>
 
-// Only the external v3pcie boundary is faked. The real implementation TU is linked.
+// Only the external ant_pcie boundary is faked. The real implementation TU is linked.
 struct fpga_t { int id; };
 namespace {
 using Device = sdr::api::U230ControlDevice;

@@ -35,7 +35,7 @@ build-u230/src/example/u230_ctrl_smoke --id 0 --peek 0x4
 build-u230/src/example/u230_ctrl_smoke --id 0 --poke 0x10 0xa55a1234
 ```
 
-此 backend 使用系统 `libv3pcie` 的 Block DMA channel 0。每条控制命令严格按 H2C 32B 完成后再请求 C2H 32B 响应。写操作客户端只允许 documented RW scratch 地址 `0x10`；`--self-test` 会保存并恢复 scratch 初值。U230 IQ、RF 初始化和时间戳接口仍未开放。
+此 backend 使用系统 `libant_pcie` 的 Block DMA channel 0。每条控制命令严格按 H2C 32B 完成后再请求 C2H 32B 响应。写操作客户端只允许 documented RW scratch 地址 `0x10`；`--self-test` 会保存并恢复 scratch 初值。U230 IQ、RF 初始化和时间戳接口仍未开放。
 
 M300 在线烧录地址 0 的单一启动镜像，并回读校验：
 

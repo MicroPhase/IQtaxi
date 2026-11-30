@@ -13,7 +13,7 @@ endif()
 option(ENABLE_E100 "Build E100 module" ON)
 option(ENABLE_E200 "Build E200 module" ON)
 option(ENABLE_WIN "Build Windows static libraries (MXE)" OFF)
-option(ENABLE_U230_PCIE "Build the U230 control backend using libv3pcie" ON)
+option(ENABLE_U230_PCIE "Build the U230 control backend using libant_pcie" ON)
 
 # Host application integrations are opt-in so the native GUI/API build does
 # not require third-party SDR application SDKs.

@@ -18,13 +18,13 @@ if(ENABLE_E100 OR ENABLE_E200)
     )
 endif()
 
-if(ENABLE_U230_PCIE AND U230_V3PCIE_HAS_RX_STOP)
+if(ENABLE_U230_PCIE AND U230_ANT_PCIE_HAS_RX_STOP)
     SOAPY_SDR_MODULE_UTIL(
             TARGET IQTAXI_U230
             SOURCES U230.cpp
             LIBRARIES sdr_driver
     )
-    if(U230_V3PCIE_HAS_CANCEL)
+    if(U230_ANT_PCIE_HAS_CANCEL)
         target_compile_definitions(IQTAXI_U230 PRIVATE IQTAXI_SOAPY_U230_TX)
     endif()
     add_executable(u230_soapy_rx_hw ../../../tests/u230_soapy_rx_hw.cpp)

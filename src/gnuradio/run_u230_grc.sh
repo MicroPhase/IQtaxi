@@ -20,12 +20,12 @@ if [[ ! -f "$cache" ]]; then
     printf 'Configure the IQTAXI build first in %s\n' "$build_dir" >&2
     exit 1
 fi
-v3pcie_library=$(sed -n 's/^V3PCIE_LIBRARY:FILEPATH=//p' "$cache")
-if [[ ! -f "$v3pcie_library" ]]; then
-    printf 'The U230 build does not name an available V3PCIE_LIBRARY\n' >&2
+ant_pcie_library=$(sed -n 's/^ANT_PCIE_LIBRARY:FILEPATH=//p' "$cache")
+if [[ ! -f "$ant_pcie_library" ]]; then
+    printf 'The U230 build does not name an available ANT_PCIE_LIBRARY\n' >&2
     exit 1
 fi
-export LD_LIBRARY_PATH="$(dirname -- "$v3pcie_library"):$build_dir/src/driver:$build_dir/src/core:$build_dir/src/gnuradio${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$(dirname -- "$ant_pcie_library"):$build_dir/src/driver:$build_dir/src/core:$build_dir/src/gnuradio${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 if [[ ${1##*/} == gqrx ]]; then
     plugin="$build_dir/src/soapysdr/IQTAXI/libIQTAXI_U230.so"

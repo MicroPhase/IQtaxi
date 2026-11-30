@@ -2,7 +2,7 @@
 #include "sdr/api/DeviceCapabilities.hpp"
 #include "sdr/api/U230ControlDevice.hpp"
 #include "src/driver/U230/u230_control_protocol.hpp"
-#include <v3pcie.h>
+#include <ant_pcie.h>
 #include <array>
 #include <cstring>
 #include <iostream>

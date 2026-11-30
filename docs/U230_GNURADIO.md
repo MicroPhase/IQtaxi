@@ -5,13 +5,13 @@
 从 IQTAXI 项目根目录执行。台架使用 bit `2052203c`、`v3pcie` 模块 `D79C47961059634FF56A49B` 和同源用户库。GNU Radio 通过 C++ 插件直连 IQTAXI。GRC 示例使用 PyQt5。SoapySDR 插件用于 Gqrx。[驱动与 SoapySDR 配置](U230_SOAPYSDR.md)
 
 ```bash
-pcie=/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/driver
+pcie=/home/wcc/wcc_demo/pcie/pcie/ant_pcie/driver
 cmake -S . -B build/u230-grc \
   -DENABLE_U230_PCIE=ON \
   -DENABLE_SOAPYSDR_IQTAXI=OFF \
   -DENABLE_GNURADIO_IQTAXI=ON \
-  -DV3PCIE_INCLUDE_DIR="$pcie" \
-  -DV3PCIE_LIBRARY="$pcie/libv3pcie.so"
+  -DANT_PCIE_INCLUDE_DIR="$pcie" \
+  -DANT_PCIE_LIBRARY="$pcie/libant_pcie.so"
 # GNU Radio 3.8 SWIG；GNU Radio 3.10 使用目标 iqtaxi_python。
 cmake --build build/u230-grc --target iqtaxi_swig -j8
 export IQTAXI_BUILD_DIR="$PWD/build/u230-grc"

@@ -6,7 +6,7 @@
 
 namespace sdr { namespace driver { namespace u230 {
 
-// Syntax is independent of libv3pcie's current slot count. The transport
+// Syntax is independent of libant_pcie's current slot count. The transport
 // validates whether a syntactically valid ID actually exists/is supported.
 int parse_fpga_id(const std::string& address);
 std::string normalize_address(const std::string& address);

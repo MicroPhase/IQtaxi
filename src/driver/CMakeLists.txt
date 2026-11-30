@@ -59,18 +59,18 @@ target_link_libraries(sdr_driver PUBLIC
 if(NOT ENABLE_WIN)
     target_link_libraries(sdr_driver PRIVATE pthread)
     if(ENABLE_U230_PCIE)
-        find_path(V3PCIE_INCLUDE_DIR NAMES v3pcie.h)
-        find_library(V3PCIE_LIBRARY NAMES v3pcie)
-        if(NOT V3PCIE_INCLUDE_DIR OR NOT V3PCIE_LIBRARY)
-            message(FATAL_ERROR "ENABLE_U230_PCIE requires v3pcie.h and libv3pcie; install the custom PCIe user library or set CMAKE_PREFIX_PATH")
+        find_path(ANT_PCIE_INCLUDE_DIR NAMES ant_pcie.h)
+        find_library(ANT_PCIE_LIBRARY NAMES ant_pcie)
+        if(NOT ANT_PCIE_INCLUDE_DIR OR NOT ANT_PCIE_LIBRARY)
+            message(FATAL_ERROR "ENABLE_U230_PCIE requires ant_pcie.h and libant_pcie; install the custom PCIe user library or set CMAKE_PREFIX_PATH")
         endif()
         include(CheckCXXSourceCompiles)
         include(CMakePushCheckState)
         cmake_push_check_state(RESET)
-        set(CMAKE_REQUIRED_INCLUDES ${V3PCIE_INCLUDE_DIR})
-        set(CMAKE_REQUIRED_LIBRARIES ${V3PCIE_LIBRARY})
-        unset(U230_V3PCIE_HAS_MAPPED_DMA CACHE)
-        check_cxx_source_compiles("#include <v3pcie.h>
+        set(CMAKE_REQUIRED_INCLUDES ${ANT_PCIE_INCLUDE_DIR})
+        set(CMAKE_REQUIRED_LIBRARIES ${ANT_PCIE_LIBRARY})
+        unset(U230_ANT_PCIE_HAS_MAPPED_DMA CACHE)
+        check_cxx_source_compiles("#include <ant_pcie.h>
             int main() { fpga_dma_buffer_map(nullptr, 1, 2);
                 fpga_rx_ring_req completion{};
                 fpga_rx_ring_setup(nullptr, 1, 8, 262144);
@@ -84,34 +84,34 @@ if(NOT ENABLE_WIN)
                 fpga_tx_ring_buffer(nullptr, 0);
                 fpga_tx_ring_close(nullptr);
                 return fpga_dma_ch_mapped(nullptr, 1, 2, 4, 1); }"
-            U230_V3PCIE_HAS_MAPPED_DMA)
-        unset(U230_V3PCIE_HAS_CANCEL CACHE)
-        check_cxx_source_compiles("#include <v3pcie.h>
+            U230_ANT_PCIE_HAS_MAPPED_DMA)
+        unset(U230_ANT_PCIE_HAS_CANCEL CACHE)
+        check_cxx_source_compiles("#include <ant_pcie.h>
             int main() { fpga_ring_cancel_req r{};
                 fpga_ring_cancel_query(nullptr, 0, &r);
                 return fpga_ring_cancel_all(nullptr, 0, 1, 1, &r); }"
-            U230_V3PCIE_HAS_CANCEL)
-        unset(U230_V3PCIE_HAS_RX_STOP CACHE)
-        check_cxx_source_compiles("#include <v3pcie.h>
+            U230_ANT_PCIE_HAS_CANCEL)
+        unset(U230_ANT_PCIE_HAS_RX_STOP CACHE)
+        check_cxx_source_compiles("#include <ant_pcie.h>
             int main() { fpga_ring_cancel_req r{};
                 fpga_rx_ring_stop_query(nullptr, &r);
                 return fpga_rx_ring_stop(nullptr, 1, 1, &r); }"
-            U230_V3PCIE_HAS_RX_STOP)
+            U230_ANT_PCIE_HAS_RX_STOP)
         cmake_pop_check_state()
-        if(U230_V3PCIE_HAS_RX_STOP)
+        if(U230_ANT_PCIE_HAS_RX_STOP)
             target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_RX_STOP=1)
         endif()
-        if(U230_V3PCIE_HAS_CANCEL)
+        if(U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_CANCEL=1)
         endif()
-        if(NOT U230_V3PCIE_HAS_MAPPED_DMA)
-            message(FATAL_ERROR "U230 IQ requires current v3pcie headers/library with mapped DMA and independent queued RX/TX ABI v1. Set V3PCIE_INCLUDE_DIR and V3PCIE_LIBRARY to matching builds from the PCIe driver repository.")
+        if(NOT U230_ANT_PCIE_HAS_MAPPED_DMA)
+            message(FATAL_ERROR "U230 IQ requires current ant_pcie headers/library with mapped DMA and independent queued RX/TX ABI v1. Set ANT_PCIE_INCLUDE_DIR and ANT_PCIE_LIBRARY to matching builds from the PCIe driver repository.")
         endif()
-        target_include_directories(sdr_driver PRIVATE ${V3PCIE_INCLUDE_DIR})
-        # Build-tree consumers must resolve the same libv3pcie used by the ABI
+        target_include_directories(sdr_driver PRIVATE ${ANT_PCIE_INCLUDE_DIR})
+        # Build-tree consumers must resolve the same libant_pcie used by the ABI
         # checks, even if the system linker cache has an older library.
-        target_link_libraries(sdr_driver PRIVATE ${V3PCIE_LIBRARY}
-            INTERFACE "$<BUILD_INTERFACE:${V3PCIE_LIBRARY}>")
+        target_link_libraries(sdr_driver PRIVATE ${ANT_PCIE_LIBRARY}
+            INTERFACE "$<BUILD_INTERFACE:${ANT_PCIE_LIBRARY}>")
         target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_PCIE=1)
     endif()
     enable_testing()
@@ -175,7 +175,7 @@ if(NOT ENABLE_WIN)
     target_compile_definitions(u230_device_factory_test PRIVATE
         IQTAXI_TEST_U230_ENABLED=$<BOOL:${ENABLE_U230_PCIE}>)
     if(ENABLE_U230_PCIE)
-        target_include_directories(u230_device_factory_test PRIVATE ${V3PCIE_INCLUDE_DIR})
+        target_include_directories(u230_device_factory_test PRIVATE ${ANT_PCIE_INCLUDE_DIR})
     endif()
     set_target_properties(u230_device_factory_test PROPERTIES ENABLE_EXPORTS ON)
     add_test(NAME u230_device_factory COMMAND u230_device_factory_test)
@@ -185,13 +185,13 @@ if(NOT ENABLE_WIN)
 
     if(ENABLE_U230_PCIE)
         add_executable(u230_device_capabilities_test ../../tests/u230_device_capabilities_test.cpp)
-        if(U230_V3PCIE_HAS_RX_STOP)
+        if(U230_ANT_PCIE_HAS_RX_STOP)
             target_compile_definitions(u230_device_capabilities_test PRIVATE IQTAXI_TEST_U230_RX_STOP)
         endif()
-        if(U230_V3PCIE_HAS_CANCEL)
+        if(U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(u230_device_capabilities_test PRIVATE IQTAXI_TEST_U230_CANCEL)
         endif()
-        target_include_directories(u230_device_capabilities_test PRIVATE ${V3PCIE_INCLUDE_DIR})
+        target_include_directories(u230_device_capabilities_test PRIVATE ${ANT_PCIE_INCLUDE_DIR})
         target_link_libraries(u230_device_capabilities_test PRIVATE sdr_driver Threads::Threads)
         set_target_properties(u230_device_capabilities_test PROPERTIES ENABLE_EXPORTS ON)
         add_test(NAME u230_device_capabilities COMMAND u230_device_capabilities_test)
@@ -218,16 +218,16 @@ if(NOT ENABLE_WIN)
         set_tests_properties(u230_rf_path u230_ad9361_init u230_noos_platform u230_ad9361_clock PROPERTIES
             ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
 
-        # Real U230 implementation, with v3pcie symbols supplied only by the test.
+        # Real U230 implementation, with ant_pcie symbols supplied only by the test.
         add_executable(u230_peripheral_control_test
             ../../tests/u230_peripheral_control_test.cpp
             U230/u230_control_device.cpp)
         target_compile_definitions(u230_peripheral_control_test PRIVATE U230_CONTROL_ONLY_TEST)
-        if(U230_V3PCIE_HAS_CANCEL)
+        if(U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(u230_peripheral_control_test PRIVATE IQTAXI_HAS_U230_CANCEL=1)
         endif()
         target_include_directories(u230_peripheral_control_test PRIVATE
-            ${SDR_INCLUDE_DIR}/include ${V3PCIE_INCLUDE_DIR})
+            ${SDR_INCLUDE_DIR}/include ${ANT_PCIE_INCLUDE_DIR})
         target_link_libraries(u230_peripheral_control_test PRIVATE Threads::Threads)
         add_test(NAME u230_peripheral_control COMMAND u230_peripheral_control_test)
         set_tests_properties(u230_peripheral_control PROPERTIES TIMEOUT 30)

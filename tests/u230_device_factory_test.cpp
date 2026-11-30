@@ -2,7 +2,7 @@
 #include "sdr/api/DeviceCapabilities.hpp"
 #include "src/driver/U230/u230_control_protocol.hpp"
 #if IQTAXI_TEST_U230_ENABLED
-#include <v3pcie.h>
+#include <ant_pcie.h>
 #include "src/driver/U230/u230_discovery.hpp"
 #include "src/driver/U230/u230_device_impl.hpp"
 #endif
@@ -132,7 +132,7 @@ int main()
               u230::normalize_address("0007") == "7", "address canonicalization failed");
         check(u230::parse_fpga_id(std::to_string(std::numeric_limits<int>::max())) ==
               std::numeric_limits<int>::max(), "largest syntactically valid ID rejected");
-        for (const std::string& bad : std::vector<std::string>{"-1", "+0", " 0", "0 ", "1x", "0x0", "/dev/v3pcie",
+        for (const std::string& bad : std::vector<std::string>{"-1", "+0", " 0", "0 ", "1x", "0x0", "/dev/ant_pcie",
                                       "2147483648", "99999999999999999999999999999",
                                       std::string("0\0x", 3), std::string("\xff", 1)}) {
             const auto opens = boundary.opens;

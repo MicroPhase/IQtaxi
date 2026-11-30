@@ -6,13 +6,13 @@ GNU Radio Companion 日常使用 [IQTAXI 原生收发块和示例](U230_GNURADIO
 
 ## 使用本地构建
 
-在 IQTAXI 源码根目录执行。`pcie_driver` 指向与运行中内核驱动匹配的 libv3pcie 构建目录。
+在 IQTAXI 源码根目录执行。`pcie_driver` 指向与运行中内核驱动匹配的 libant_pcie 构建目录。
 
 ```bash
-pcie_driver=/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/driver
+pcie_driver=/home/wcc/wcc_demo/pcie/pcie/ant_pcie/driver
 build_dir="$PWD/build/u230-app-rx"
 cmake -S . -B "$build_dir" -DENABLE_SOAPYSDR_IQTAXI=ON \
-  -DV3PCIE_INCLUDE_DIR="$pcie_driver" -DV3PCIE_LIBRARY="$pcie_driver/libv3pcie.so"
+  -DANT_PCIE_INCLUDE_DIR="$pcie_driver" -DANT_PCIE_LIBRARY="$pcie_driver/libant_pcie.so"
 export LD_LIBRARY_PATH="$pcie_driver:$build_dir/src/driver:$build_dir/src/core${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cmake --build "$build_dir" -j8
 mkdir -p "$build_dir/soapy-plugins"
@@ -27,16 +27,16 @@ SoapySDRUtil --probe='driver=U230_PCIE,device=U230,addr=0'
 
 ## `2052203c` 实测组合
 
-- FPGA `2052203c`，Linux `6.8.0-149-generic`，模块 `v3pcie` srcversion `D79C47961059634FF56A49B`，`sg_chunk_dw=1024`，以及上面 `pcie_driver` 指定的同源 `libv3pcie`。
-- `--find` 和 `--probe` 可成功时，流启动仍有单独的 RX STOP ABI 检查。若看到 `query U230 RX STOP ABI: Invalid argument`，用 `cat /sys/module/v3pcie/srcversion` 核对正在运行的模块。本机已安装的 `F3A3A7D43F61B058C5FE94F` 复现了该错误。
+- FPGA `2052203c`，Linux `6.8.0-149-generic`，模块 `v3pcie` srcversion `D79C47961059634FF56A49B`，`sg_chunk_dw=1024`，以及当时同源的 `libv3pcie`（历史组合）。
+- `--find` 和 `--probe` 可成功时，流启动仍有单独的 RX STOP ABI 检查。若看到 `query U230 RX STOP ABI: Invalid argument`，用 `cat /sys/module/ant_pcie/srcversion`（旧版归档中是 `v3pcie`） 核对正在运行的模块。本机已安装的 `F3A3A7D43F61B058C5FE94F` 复现了该错误。
 - GNU Radio 使用 `osmosdr.source` 的设备参数 `numchan=1 soapy=0,driver=U230_PCIE,device=U230,addr=0`，实测 4 MS/s、100 MHz。Gqrx 使用同一设备参数，实测接收、运行中改频至 101 MHz 和 WFM 解调录音。用当前 shell 中的库与插件路径启动相应应用。
 
-归档实测使用了显式加载的匹配模块；重启后不要假定仍是该版本。需要重新启用上述组合时，先退出使用 `/dev/v3pcie` 的程序，确认 `sudo fuser /dev/v3pcie` 无输出，再从上面设置的 `pcie_driver` 目录加载模块。
+当前构建只使用 `ant_pcie`。如需重载已安装的新模块，先退出使用 U230 的程序并确认 `sudo fuser /dev/ant_pcie` 无输出。不要同时加载新旧模块。
 
 ```bash
-sudo rmmod v3pcie
-sudo insmod "$pcie_driver/v3pcie.ko" sg_chunk_dw=1024
-cat /sys/module/v3pcie/srcversion
+sudo modprobe -r ant_pcie
+sudo modprobe ant_pcie sg_chunk_dw=1024
+cat /sys/module/ant_pcie/srcversion
 ```
 
 [实板记录](../verification/u230/iqtaxi-integration-20261117/app-2052203c-20261121/README.md)

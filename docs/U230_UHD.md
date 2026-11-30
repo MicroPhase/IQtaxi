@@ -7,10 +7,10 @@ The existing `libIQTaxiUHD` module registers `type=u230` separately from the M30
 Run from the IQTAXI source directory. Point both ABI inputs at matching PCIe driver build artifacts.
 
 ```bash
-pcie=/home/wcc/wcc_demo/pcie_worktrees/u230-sdr/driver
+pcie=/home/wcc/wcc_demo/pcie/pcie/ant_pcie/driver
 cmake -S . -B build/u230-uhd -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_UHD_IQTAXI=ON -DENABLE_U230_PCIE=ON \
-  -DV3PCIE_INCLUDE_DIR="$pcie" -DV3PCIE_LIBRARY="$pcie/libv3pcie.so"
+  -DANT_PCIE_INCLUDE_DIR="$pcie" -DANT_PCIE_LIBRARY="$pcie/libant_pcie.so"
 cmake --build build/u230-uhd --target IQTaxiUHD -j8
 ./src/UHD/run_u230_uhd.sh uhd_find_devices --args 'type=u230,addr=0'
 ./src/UHD/run_u230_uhd.sh  # uhd_usrp_probe with TX muted

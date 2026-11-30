@@ -18,7 +18,7 @@ int main()
 
 - 名称支持 `U230`、`U230_PCIE`；不借用 M300/XDMA 名称。
 - 地址是十进制非负 FPGA ID；空字符串选择0，`"000"`规范化为`"0"`。拒绝符号、空白、十六进制、路径、嵌入NUL和超过int范围的值。
-- 语法校验不等于设备存在。当前libv3pcie支持的ID槽位由其NUM_FPGAS限制（本机0..4），实际设备由驱动probe分配第一个空槽；不从PCIe BDF推导ID。
+- 语法校验不等于设备存在。当前libant_pcie支持的ID槽位由其NUM_FPGAS限制（本机0..4），实际设备由驱动probe分配第一个空槽；不从PCIe BDF推导ID。
 - 成功构造必须通过GET_INFO的product/协议/nonce及control+LOCAL能力检查。BUILD_ID只记录身份，不替代能力协商。
 - 一个对象持有一个U230ControlDevice，不先探测再重复打开，不初始化AD9361、不改变PPS/时间/参考设置，也不提交IQ DMA。
 - 同ID不同别名/不同前导零地址共用现有ID级独占锁。忙时抛出错误，不覆盖对方会话。
@@ -63,7 +63,7 @@ ctest --test-dir build/u230-task2 --output-on-failure
 
 系统LD_LIBRARY_PATH可能先找到旧的同SONAME库，必须记录实际`ldd`结果，不能只凭编译成功确认运行新代码。新增factory的CTest已显式固定本次构建库路径。
 
-`ENABLE_U230_PCIE=OFF`时仍识别两个工厂名称，但明确报告not enabled，不依赖libv3pcie。Linux ON/OFF完整构建均已测试；本轮没有Windows交叉工具链，Windows只检查源选择/编译守卫，未声称Windows构建通过。
+`ENABLE_U230_PCIE=OFF`时仍识别两个工厂名称，但明确报告not enabled，不依赖libant_pcie。Linux ON/OFF完整构建均已测试；本轮没有Windows交叉工具链，Windows只检查源选择/编译守卫，未声称Windows构建通过。
 
 ## 验证记录
 
