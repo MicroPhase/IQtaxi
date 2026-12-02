@@ -59,6 +59,57 @@ void check_device_time(uhd::usrp::multi_usrp& radio)
     std::cout << "PASS UHD device time delta=" << elapsed << " s\n";
 }
 
+void check_live_gain(uhd::usrp::multi_usrp& radio)
+{
+    const std::string gain = "RF";
+    radio.set_rx_freq(1860000000, 0);
+    radio.set_rx_gain(-3, gain, 0);
+    radio.set_rx_gain(69, gain, 1);
+    near(radio.get_rx_gain(gain, 0), -3, 0);
+    near(radio.get_rx_gain(gain, 1), 69, 0);
+
+    uhd::stream_args_t args("fc32", "sc16");
+    args.channels = {0};
+    auto rx = radio.get_rx_stream(args);
+    uhd::stream_cmd_t start(uhd::stream_cmd_t::STREAM_MODE_START_CONTINUOUS);
+    start.stream_now = true;
+    rx->issue_stream_cmd(start);
+    std::vector<std::complex<float>> samples(rx->get_max_num_samps());
+    const auto receive = [&] {
+        for (unsigned i = 0; i < 5; ++i) {
+            uhd::rx_metadata_t md;
+            if (rx->recv(samples.data(), samples.size(), md, 0.4) != 0) return;
+        }
+        throw std::runtime_error("no RX samples after gain or LO update");
+    };
+    receive();
+
+    radio.set_rx_freq(106512000, 0);
+    near(radio.get_rx_gain(gain, 0), -1, 0);
+    near(radio.get_rx_gain(gain, 1), 69, 0);
+    receive();
+    // A named gain control can retain the slider limits from the previous LO.
+    radio.set_rx_gain(-3, gain, 0);
+    near(radio.get_rx_gain(gain, 0), -1, 0);
+    radio.set_rx_gain(73, gain, 0);
+    near(radio.get_rx_gain(gain, 0), 73, 0);
+
+    radio.set_rx_freq(4500000000, 0);
+    near(radio.get_rx_gain(gain, 0), 62, 0);
+    near(radio.get_rx_gain(gain, 1), 62, 0);
+    receive();
+    radio.set_rx_gain(73, gain, 0);
+    near(radio.get_rx_gain(gain, 0), 62, 0);
+    radio.set_rx_gain(20, gain, 0);
+    near(radio.get_rx_gain(gain, 0), 20, 0);
+    near(radio.get_rx_gain(gain, 1), 62, 0);
+    near(radio.get_tx_gain(0), -89.75, 0);
+    near(radio.get_tx_gain(1), -89.75, 0);
+    receive();
+    rx->issue_stream_cmd(uhd::stream_cmd_t::STREAM_MODE_STOP_CONTINUOUS);
+    std::cout << "PASS UHD live RX gain, per-channel cross-band carryover and stale gain range\n";
+}
+
 void check_pps_time(uhd::usrp::multi_usrp& radio, const std::string& source)
 {
     const auto previous = radio.get_time_source(0);
@@ -340,6 +391,10 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--clock-only") return 0;
+        if (argc == 2 && std::string(argv[1]) == "--live-gain-only") {
+            check_live_gain(*radio);
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--pps-time") {
             check_pps_time(*radio, argv[2]);
             return 0;

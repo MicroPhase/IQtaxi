@@ -73,6 +73,13 @@ double quantize(double value, double low, double high, double step)
     return std::round(value / step) * step;
 }
 
+meta_range_t rx_gain_range(uint64_t lo)
+{
+    if (lo <= 1300000000ULL) return meta_range_t(-1, 73, 1);
+    if (lo <= 4000000000ULL) return meta_range_t(-3, 71, 1);
+    return meta_range_t(-3, 62, 1);
+}
+
 long timeout_us(double seconds)
 {
     const double us = seconds * 1e6;
@@ -715,17 +722,21 @@ private:
         const auto gain = fe / "gains/RF";
         _tree->create<meta_range_t>(gain / "range").set_publisher([s, tx, channel] {
             if (tx) return s->rf ? meta_range_t(-89.75, 0, 0.25) : meta_range_t(-89.75, -89.75);
-            const auto lo = s->device->get_rx_freq(channel);
-            if (lo <= 1300000000ULL) return meta_range_t(-1, 73, 1);
-            if (lo <= 4000000000ULL) return meta_range_t(-3, 71, 1);
-            return meta_range_t(-3, 62, 1);
+            return rx_gain_range(s->device->get_rx_freq(channel));
         });
         _tree->create<double>(gain / "value").set_publisher([s, tx, channel] {
             const auto config = s->caps->getRfConfiguration();
             return tx ? -double(config.tx_attenuation_mdB[channel]) / 1000.0 : double(config.rx_gain_db[channel]);
         }).set_coercer([s, tx, channel](double value) -> double {
             std::lock_guard<std::mutex> lock(s->lifecycle);
-            if (!tx) return s->rx_gain->setRxGain(channel, quantize(value, -3, 73, 1));
+            if (!tx) {
+                if (!std::isfinite(value)) throw uhd::value_error("U230 RX gain must be finite");
+                const auto range = rx_gain_range(s->device->get_rx_freq(channel));
+                // A named gain slider may still use the previous band's range.
+                const auto requested = quantize(std::clamp(value, range.start(), range.stop()),
+                    range.start(), range.stop(), range.step());
+                return s->rx_gain->setRxGain(channel, requested);
+            }
             if (!s->rf && value != -89.75) throw uhd::value_error("U230 muted TX keeps maximum attenuation");
             const auto mdB = uint32_t(-quantize(value, -89.75, 0, 0.25) * 1000);
             const auto applied = s->tx_attenuation->setTxAttenuation(channel, mdB);

@@ -403,6 +403,7 @@ public:
         context.clear_error();
         try {
             const auto before=read_rf_configuration();
+            const auto before_gain_table=ad9361_gt(phy);
             mute_tx();
             if(!sample_rate_matches(requested_rate,before.sample_rate_hz)) {
                 if (!phy->bypass_rx_fir || !phy->bypass_tx_fir)
@@ -443,6 +444,18 @@ public:
             path.rx_port=value.rx_port;path.tx_port=value.tx_port;
             path.rx_gain_db=value.rx_gain_db;path.tx_attenuation_mdB=value.tx_attenuation_mdB;
             path.tx_enable=value.tx_enabled;
+            const auto new_gain_table=ad9361_gt(phy);
+            if(new_gain_table!=before_gain_table) {
+                const auto& table=phy->gt_info[new_gain_table];
+                const int32_t minimum=table.abs_gain_tbl[0];
+                const int32_t maximum=table.abs_gain_tbl[table.max_index-1];
+                // A tune carries forward each channel's gain. The new table
+                // may not contain that value; verify the supported endpoint.
+                for(unsigned c=0;c<2;++c) {
+                    if(value.rx_gain_db[c]==before.rx_gain_db[c])
+                        path.rx_gain_db[c]=std::clamp(value.rx_gain_db[c],minimum,maximum);
+                }
+            }
             // Validate tuning before enabling DMA/lowering attenuation.
             check_tuning(read_rf_configuration());
             configure_rf_stream(path);
@@ -452,7 +465,7 @@ public:
                 for(unsigned c=0;c<2;++c)
                     check(ad9361_set_tx_attenuation(phy,c,value.tx_attenuation_mdB[c]),"program muted TX attenuation");
             const auto actual=read_rf_configuration();
-            if(actual.rx_gain_db!=value.rx_gain_db || actual.tx_attenuation_mdB!=value.tx_attenuation_mdB ||
+            if(actual.rx_gain_db!=path.rx_gain_db || actual.tx_attenuation_mdB!=value.tx_attenuation_mdB ||
                actual.tx_enabled!=value.tx_enabled || actual.rx_port!=value.rx_port || actual.tx_port!=value.tx_port)
                 throw std::runtime_error("U230 RF gain/attenuation/port/path readback mismatch");
             check_tuning(actual);

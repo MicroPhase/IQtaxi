@@ -85,6 +85,8 @@ numchan=1 uhd,type=u230,addr=0,tx_mode=muted
 
 On the development host, `gqrx -c U230-UHD.conf` opens the 1860 MHz profile. Click Start DSP or press `Ctrl+D`. Open the IQ recorder with `Ctrl+I`. Gqrx uses the UHD RX path for the spectrum, waterfall and IQ recording. The independent UHD smoke test exercises muted TX.
 
+A cross-band RX retune can change the AD9361 gain table. IQTAXI preserves each channel's existing gain when supported by the new table; otherwise it applies the nearest supported endpoint and checks the hardware readback. The UHD named RX gain setter also clamps finite values to the current UHD range, so a cached Gqrx slider range does not cause an out-of-range exception. The slider itself may still show its old range; the UHD gain getter returns the applied value. Changing RX gain alone does not restart DMA. A cross-band retune can still require a DMA restart.
+
 The GNU Radio 3.8.5 build used by Gqrx queries `time/now`, issues the start and stop commands through the legacy RX DSP properties, and requests single-packet reads. The U230 module serves all three calls. Per-channel DSP commands require an existing streamer that includes the physical channel. For a paired two-channel streamer, both start commands must agree on immediate versus timed start and on the target tick and epoch. Either channel can stop the pair. The first idle time read after RF initialization or a rate change establishes an FPGA time epoch at the current rate if there is no pending PPS load. A read requiring a new epoch while streaming reports an error.
 
 System-path verification on FPGA `2052203c` at 1860 MHz confirmed the waterfall advanced, RX stopped and restarted, and Gqrx exited normally. The Gqrx recorder wrote 5,744,640 finite CF32 samples. The loaded module and IQTAXI driver were from `/usr/local/lib`.
@@ -105,11 +107,14 @@ System-path verification on FPGA `2052203c` at 1860 MHz confirmed the waterfall 
 ```bash
 cmake --build build/u230-uhd --target u230_uhd_smoke -j8
 ./src/UHD/run_u230_uhd.sh ./build/u230-uhd/src/UHD/IQTAXI/u230_uhd_smoke
+./src/UHD/run_u230_uhd.sh ./build/u230-uhd/src/UHD/IQTAXI/u230_uhd_smoke --live-gain-only
 ./src/UHD/run_u230_uhd.sh ./build/u230-uhd/src/UHD/IQTAXI/u230_uhd_smoke --timed-rx-only
 ./src/UHD/run_u230_uhd.sh ./build/u230-uhd/src/UHD/IQTAXI/u230_uhd_smoke --pps-time internal
 ./src/UHD/run_u230_uhd.sh ./build/u230-uhd/src/UHD/IQTAXI/u230_uhd_smoke --pps-cancel-on-close
 ./src/UHD/run_u230_uhd.sh /usr/bin/python3 tests/u230_gr_uhd_timed_rx_hw.py
 ```
+
+`--live-gain-only` checks per-channel gain readback and RX sample delivery across 1860 MHz, 106.512 MHz and 4500 MHz, including requests from a stale gain range. It leaves TX muted and does not open a TX streamer.
 
 On UHD 4.9 and FPGA `2052203c`, `uhd_find_devices` and `uhd_usrp_probe` found and opened U230. The muted `multi_usrp` test checks clock source enumeration, current-source selection, and invalid-source rejection. Run it with `--clock-only` to skip streaming, or `--time-only` to also verify that the FPGA device clock advances. The single-channel smoke cases verify the legacy RX DSP commands and the first and final fragments of a split IQ packet. The full test covered masks 1, 2 and 3, both host IQ formats, online RX gain, both LOs and a bandwidth/rate transition from 7.68 to 15.36 MS/s. Each run reported an RX gap and resumed; the TX stop checked accepted samples against hardware playback. This is not a 61.44 MS/s performance qualification, over-the-air TX test or UHD application compatibility signoff.
 
