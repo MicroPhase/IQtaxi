@@ -97,8 +97,16 @@ if(NOT ENABLE_WIN)
                 fpga_rx_ring_stop_query(nullptr, &r);
                 return fpga_rx_ring_stop(nullptr, 1, 1, &r); }"
             U230_ANT_PCIE_HAS_RX_STOP)
+        unset(U230_ANT_PCIE_HAS_RX_RECOVERY CACHE)
+        check_cxx_source_compiles("#include <ant_pcie.h>
+            int main() { return fpga_rx_recovery_guard(nullptr, 1); }"
+            U230_ANT_PCIE_HAS_RX_RECOVERY)
         cmake_pop_check_state()
-        if(U230_ANT_PCIE_HAS_RX_STOP)
+        if(U230_ANT_PCIE_HAS_RX_RECOVERY AND U230_ANT_PCIE_HAS_CANCEL)
+            target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_RX_RECOVERY=1)
+        endif()
+        # RX STOP recovery also needs generation-matched DMA cancellation.
+        if(U230_ANT_PCIE_HAS_RX_STOP AND U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_RX_STOP=1)
         endif()
         if(U230_ANT_PCIE_HAS_CANCEL)
@@ -185,7 +193,7 @@ if(NOT ENABLE_WIN)
 
     if(ENABLE_U230_PCIE)
         add_executable(u230_device_capabilities_test ../../tests/u230_device_capabilities_test.cpp)
-        if(U230_ANT_PCIE_HAS_RX_STOP)
+        if(U230_ANT_PCIE_HAS_RX_STOP AND U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(u230_device_capabilities_test PRIVATE IQTAXI_TEST_U230_RX_STOP)
         endif()
         if(U230_ANT_PCIE_HAS_CANCEL)
@@ -221,10 +229,14 @@ if(NOT ENABLE_WIN)
         # Real U230 implementation, with ant_pcie symbols supplied only by the test.
         add_executable(u230_peripheral_control_test
             ../../tests/u230_peripheral_control_test.cpp
-            U230/u230_control_device.cpp)
+            U230/u230_control_device.cpp
+            U230/u230_pcie_transport_linux.cpp)
         target_compile_definitions(u230_peripheral_control_test PRIVATE U230_CONTROL_ONLY_TEST)
         if(U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(u230_peripheral_control_test PRIVATE IQTAXI_HAS_U230_CANCEL=1)
+        endif()
+        if(U230_ANT_PCIE_HAS_RX_RECOVERY AND U230_ANT_PCIE_HAS_CANCEL)
+            target_compile_definitions(u230_peripheral_control_test PRIVATE IQTAXI_HAS_U230_RX_RECOVERY=1)
         endif()
         target_include_directories(u230_peripheral_control_test PRIVATE
             ${SDR_INCLUDE_DIR}/include ${ANT_PCIE_INCLUDE_DIR})

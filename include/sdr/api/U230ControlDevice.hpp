@@ -57,6 +57,13 @@ struct U230DmaRingStatus {
 
 enum class U230FlashRead : uint8_t { Jedec = 1, Sfdp, Address24, Address32 };
 
+struct U230RxRecoveryReport {
+    uint32_t status_before = 0;
+    uint32_t error_code = 0;
+    uint64_t first_error_tick = 0;
+    uint32_t pending_packets = 0;
+};
+
 struct U230FlashRegion { uint32_t start = 0, limit = 0; }; // Exclusive limit.
 struct U230GpsUart {
     std::vector<uint8_t> bytes;
@@ -86,6 +93,10 @@ public:
     // DAC-boundary halt; a stopped link clock cannot ACK. Does not reset the
     // queue or release DMA. Halt -> cancelDmaRing -> settle -> FLUSH is required.
     void abortTxAtDacBoundary(std::chrono::milliseconds timeout);
+    // Linux, explicit RX FAULT recovery. Discards old RX data after DMA
+    // settlement; does not restart the stream or change TX, RF or time.
+    // If the FPGA ACK times out, retry on this handle to observe completion.
+    U230RxRecoveryReport recoverRx(std::chrono::milliseconds timeout = std::chrono::milliseconds(1000));
 
     // Holds exclusive control for the complete no-OS init + four-component PN validation.
     U230Ad9361Report initializeAd9361(const U230Ad9361Options& options = {});

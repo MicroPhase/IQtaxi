@@ -22,10 +22,11 @@ uint32_t parse_u32(const std::string& text, const char* name)
 
 void print_usage(const char* argv0)
 {
-    std::cout << "Usage: " << argv0 << " [--id N] [--peek ADDRESS | --poke ADDRESS VALUE | --self-test]\n"
+    std::cout << "Usage: " << argv0 << " [--id N] [--peek ADDRESS | --poke ADDRESS VALUE | --self-test | --recover-rx]\n"
               << "  --peek only reads the documented U230 LOCAL register map.\n"
               << "  --poke is limited to the RW scratch register at byte address 0x10.\n"
-              << "  --self-test preserves, tests, and restores the scratch register.\n";
+              << "  --self-test preserves, tests, and restores the scratch register.\n"
+              << "  --recover-rx clears an RX FAULT after DMA settlement; does not start RX.\n";
 }
 
 void run_self_test(sdr::api::U230ControlDevice& device)
@@ -66,7 +67,7 @@ int main(int argc, char** argv)
 {
     try {
         int fpga_id = 0;
-        enum class action { self_test, peek, poke } selected = action::self_test;
+        enum class action { self_test, peek, poke, recover_rx } selected = action::self_test;
         uint32_t address = 0;
         uint32_t value = 0;
         bool action_seen = false;
@@ -99,6 +100,11 @@ int main(int argc, char** argv)
                 action_seen = true;
                 continue;
             }
+            if (arg == "--recover-rx" && !action_seen) {
+                selected = action::recover_rx;
+                action_seen = true;
+                continue;
+            }
             throw std::invalid_argument("unknown or incomplete argument: " + arg);
         }
 
@@ -118,6 +124,11 @@ int main(int argc, char** argv)
             if (result != value) throw std::runtime_error("poke readback mismatch");
             std::cout << "poke[0x" << std::hex << address << "]=0x"
                       << std::setw(8) << std::setfill('0') << result << std::dec << '\n';
+        } else if (selected == action::recover_rx) {
+            const auto report = device.recoverRx();
+            std::cout << "RX recovered: status_before=0x" << std::hex << report.status_before << std::dec
+                      << " error_code=" << report.error_code << " first_error_tick=" << report.first_error_tick
+                      << " pending_packets_before=" << report.pending_packets << '\n';
         } else {
             run_self_test(device);
         }

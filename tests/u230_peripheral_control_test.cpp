@@ -11,11 +11,13 @@
 #include <deque>
 #include <exception>
 #include <functional>
+#include <fcntl.h>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <sys/file.h>
 #include <thread>
 #include <vector>
 #include <unistd.h>
@@ -68,15 +70,24 @@ struct Boundary {
     std::deque<std::pair<unsigned,unsigned>> tx_pending;
     bool tx_cancel_enabled=false,tx_cancel_settled=false;
     unsigned tx_cancel_timeouts=0,tx_generation=41;
+    int tx_setup_error=0;
     std::function<void(fpga_rx_ring_req&)> tx_cancel_terminal;
     std::vector<unsigned> tx_cleanup_trace;
     uint64_t tx_first=0;
     std::vector<std::vector<uint8_t>> ring_memory;
     std::deque<std::pair<unsigned,unsigned>> ring_pending;
+    bool check_close_lease=false, close_kept_lease=false;
+    int recover_guard_error=0;
+    bool recover_guarded=false;
+    unsigned rx_cancel_timeouts=0, rx_cancel_calls=0;
     void reset(uint32_t capabilities = 0xf)
     {
+        check_close_lease=close_kept_lease=false;
+        recover_guard_error=0; recover_guarded=false;
+        rx_cancel_timeouts=rx_cancel_calls=0;
         tx_cancel_enabled=tx_cancel_settled=false;
         tx_cancel_timeouts=0;
+        tx_setup_error=0;
         tx_generation=41;
         tx_cancel_terminal={};
         tx_cleanup_trace.clear();
@@ -200,6 +211,26 @@ void test_local_and_identity()
         check(boundary.closes == 1, "failed identify leaked handle");
         boundary.alter = {};
         Device reopened(test_id); // Failed constructor must release the advisory lock.
+    }
+}
+void test_lease_during_driver_close()
+{
+    for (const bool identify_fails : {false, true}) {
+        boundary.reset();
+        boundary.check_close_lease = true;
+        if (identify_fails) {
+            boundary.alter = [](Packet& p) { p[16] ^= 1; };
+            throws([&] { Device device(test_id); }, "bad identity accepted");
+        } else {
+            Device device(test_id);
+            throws<sdr::api::U230AccessError>([&] { Device other(test_id); },
+                                            "simultaneous session acquired lease");
+        }
+        check(boundary.opens == 1 && boundary.closes == 1, "driver open/close count mismatch");
+        check(boundary.close_kept_lease, "U230 lease released before ant_pcie close");
+        boundary.alter = {};
+        Device reopened(test_id);
+        check(boundary.opens == 2, "U230 lease not released after driver close");
     }
 }
 void test_remote_status_keeps_local()
@@ -686,6 +717,32 @@ void test_paired_duplex_modes()
                 tx.sample_rate_hz=30720000;throws(run_tx,"mismatched TX rate accepted");tx.sample_rate_hz=61440000;
             }
             check(boundary.requests.size()==requests && boundary.iq_calls==calls,"rejected peer touched hardware/DMA");
+#ifdef IQTAXI_HAS_U230_CANCEL
+            if (!tx_first) {
+                regs[key(0x20,0x44a20104)]=0x7f;
+                boundary.tx_queue_available=boundary.tx_cancel_enabled=true;
+                boundary.tx_setup_error=ENOMEM;
+                auto ordered=tx;
+                ordered.packet_count=0;
+                ordered.lead_ticks=12288000;
+                const auto deadline=std::chrono::milliseconds(100);
+                const auto try_tx=[&]{ return d.transmitTxUntilStopped(ordered,[]{return true;},deadline,produce); };
+                const auto pending_rx=boundary.ring_pending;
+                try {
+                    try_tx();
+                    throw std::runtime_error("ordered TX setup hid ENOMEM");
+                } catch (const std::system_error& e) {
+                    check(e.code().value()==ENOMEM,"ordered TX setup returned the wrong errno");
+                }
+                for (auto it=boundary.requests.begin()+requests; it!=boundary.requests.end(); ++it)
+                    check((*it)[5]!=0x20 || (*it)[6]!=2,"TX ENOMEM wrote an IQ control register");
+                check(boundary.ring_pending==pending_rx && !pending_rx.empty() &&
+                      boundary.tx_memory.empty(),"TX ENOMEM disturbed the running RX or retained TX memory");
+                boundary.tx_setup_error=0;
+                check(try_tx().packets==0 && boundary.tx_memory.empty(),"ordered TX retry failed while RX active");
+                boundary.tx_queue_available=false;
+            }
+#endif
             if(tx_first)run_rx();else run_tx();
             check(mode_writes==1,"joining peer rewrote live common mode");
         }catch(...) {unblock();throw;}
@@ -863,7 +920,18 @@ extern "C" fpga_t* fpga_open(int id)
 extern "C" void fpga_close(fpga_t* fpga)
 {
     std::lock_guard<std::mutex> lock(boundary.mutex);
-    if (fpga) { ++boundary.closes; delete fpga; }
+    if (fpga) {
+        if (boundary.check_close_lease) {
+            const auto path = "/run/lock/iqtaxi-u230-" + std::to_string(fpga->id) + ".lock";
+            const int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+            if (fd >= 0) {
+                boundary.close_kept_lease = ::flock(fd, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+                (void)::close(fd);
+            }
+        }
+        ++boundary.closes;
+        delete fpga;
+    }
 }
 extern "C" int fpga_bl_h2c_ch(fpga_t* fpga, unsigned channel, unsigned int* data, unsigned count, long long timeout)
 {
@@ -1034,6 +1102,88 @@ void test_cancel_compatibility()
     check(boundary.requests.size()==count,"invalid cancel issued control DMA");
     throws<std::system_error>([&]{d.abortTxAtDacBoundary(std::chrono::milliseconds(10));},"old bit accepted DAC abort");
 }
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+void test_rx_recovery()
+{
+    using namespace std::chrono_literals;
+    boundary.reset();
+    Device device(test_id);
+    auto reg=[](unsigned off)->uint32_t& { return boundary.registers[key(0x20,0x44a20000+off)]; };
+    reg(0)=2; reg(4)=0x603; reg(8)=0x888; reg(0xc)=1; reg(0x64)=4; reg(0x6c)=123;
+    auto rejected=[&](int code) {
+        try { (void)device.recoverRx(20ms); }
+        catch (const std::system_error& e) { check(e.code().value()==code,"wrong RX recovery error"); return; }
+        throw std::runtime_error("RX recovery should have been rejected");
+    };
+    rejected(EOPNOTSUPP);
+    reg(4)|=0x8000;
+    throws<sdr::api::U230StateError>([&]{device.writeAxi32(0x44a2003c,9);},"raw recovery bypassed the DMA guard");
+    boundary.recover_guard_error=ENOTTY;
+    rejected(EOPNOTSUPP);
+    boundary.recover_guard_error=EBUSY;
+    rejected(EBUSY);
+    check(!boundary.recover_guarded && reg(0x40)==0 && reg(0xc)==1,"guard refusal altered RX");
+    boundary.recover_guard_error=0;
+    unsigned recover_writes=0;
+    boundary.alter=[&](Packet&) {
+        const auto& req=boundary.requests.back();
+        if(req[5]!=0x20 || req[6]!=2) return;
+        check(word(req,12)==0x44a2003c && word(req,16)==9 && boundary.recover_guarded,
+              "unexpected write or missing RX DMA guard");
+        ++recover_writes; ++reg(0x40); reg(8)=0x891;
+    };
+    rejected(ETIMEDOUT);
+    check(!boundary.recover_guarded && recover_writes==1 && reg(0xc)==1,"timeout pretended to clear RX");
+    reg(0x44)=reg(0x40); reg(8)=0x1800; reg(0xc)=0; reg(0x64)=0; reg(0x6c)=0;
+    const auto report=device.recoverRx(20ms);
+    check(recover_writes==1 && !boundary.recover_guarded && report.error_code==1 &&
+          report.first_error_tick==123 && report.pending_packets==4,"RX retry lost the pre-recovery snapshot");
+}
+
+void test_rx_recovery_dma_settlement()
+{
+    using namespace std::chrono_literals;
+    boundary.reset();
+    Device device(test_id);
+    prepare_stream();
+    auto reg=[](unsigned off)->uint32_t& { return boundary.registers[key(0x20,0x44a20000+off)]; };
+    reg(4)|=0x8000;
+    auto original=boundary.alter;
+    unsigned recover_writes=0;
+    boundary.alter=[&](Packet& p) {
+        original(p);
+        const auto& req=boundary.requests.back();
+        if(req[5]!=0x20 || req[6]!=2 || word(req,12)!=0x44a2003c || word(req,16)!=9) return;
+        check(boundary.recover_guarded && boundary.ring_memory.empty(),"RX hold released before DMA settlement");
+        ++recover_writes;reg(8)=0x1800;reg(0xc)=0;reg(0x64)=0;
+    };
+    sdr::api::U230RxStreamOptions options;
+    options.packet_count=4;options.packets_per_dma=4;
+    boundary.before_iq=[&](unsigned eng) {
+        check(eng==2,"unexpected TX request in RX fault simulation");
+        reg(8)=0x888;reg(0xc)=1;reg(0x64)=4;boundary.iq_timeout=true;
+    };
+    throws<std::system_error>([&]{device.receiveRxStream(options);},"RX DMA fault was not reported");
+    boundary.before_iq={}; boundary.iq_timeout=false;
+    check(!boundary.ring_pending.empty(),"failed DMA was already reaped");
+    boundary.rx_cancel_timeouts=1;
+    throws<std::system_error>([&]{device.recoverRx(100ms);},"unsettled RX recovered");
+    check(recover_writes==0 && !boundary.recover_guarded && reg(0xc)==1 &&
+          !boundary.ring_pending.empty() && !boundary.ring_memory.empty(),"DMA timeout cleared fault or released buffers");
+    const auto report=device.recoverRx(100ms);
+    check(recover_writes==1 && boundary.rx_cancel_calls==2 && report.error_code==1,"recovery did not wait for original DMA");
+    check(device.receiveRxStream(options).packets==4,"same IQTAXI session did not reopen after recovery");
+}
+
+extern "C" int fpga_rx_recovery_guard(fpga_t*, unsigned acquire)
+{
+    if (boundary.recover_guard_error) { errno=boundary.recover_guard_error; return -1; }
+    check(boundary.recover_guarded != bool(acquire), "RX guard ownership mismatch");
+    boundary.recover_guarded = acquire;
+    return 0;
+}
+#endif
+
 int main()
 {
     unsigned passed = 0, failed = 0;
@@ -1043,6 +1193,7 @@ int main()
     };
     run("cancel_compatibility",test_cancel_compatibility);
     run("local_and_identity", test_local_and_identity);
+    run("lease_during_driver_close", test_lease_during_driver_close);
     run("flash_dma_channel", test_flash_dma_channel);
     run("flash_update_and_gps", test_flash_update_and_gps);
     run("remote_status_keeps_local", test_remote_status_keeps_local);
@@ -1070,6 +1221,10 @@ int main()
     run("device_time_service",test_device_time_service);
     run("reference_service",test_reference_service);
     run("scheduled_rx_stream",test_scheduled_rx_stream);
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+    run("rx_recovery",test_rx_recovery);
+    run("rx_recovery_dma_settlement",test_rx_recovery_dma_settlement);
+#endif
     run("concurrent_transactions", test_concurrent_transactions);
     std::cout << "U230_PERIPHERAL_CONTROL passed=" << passed << " failed=" << failed << '\n';
     return failed ? 1 : 0;
@@ -1100,6 +1255,7 @@ extern "C" int fpga_rx_ring_close(fpga_t*) {
 }
 
 extern "C" int fpga_tx_ring_setup(fpga_t*,unsigned ch,unsigned slots,unsigned bytes) {
+    if (boundary.tx_setup_error) { errno=boundary.tx_setup_error; return -1; }
     if(!boundary.tx_queue_available){errno=EOPNOTSUPP;return -1;}
     check(ch==1 && slots>=2,"wrong TX queue setup");
     check(boundary.tx_memory.empty(),"TX setup reused an unreleased ring");
@@ -1134,12 +1290,24 @@ extern "C" int fpga_tx_ring_close(fpga_t*) {
 
 #ifdef IQTAXI_HAS_U230_CANCEL
 extern "C" int fpga_ring_cancel_query(fpga_t*,unsigned direction,fpga_ring_cancel_req* r) {
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+    if (direction==0 && !boundary.ring_pending.empty()) {*r={};r->generation=17;return 0;}
+#endif
     if (!boundary.tx_cancel_enabled) {errno=ENOTTY;return -1;}
     check(direction==1,"unexpected ring query");
     *r={};r->generation=boundary.tx_generation;return 0;
 }
 extern "C" int fpga_ring_cancel_all(fpga_t*,unsigned direction,unsigned generation,unsigned timeout,
                                     fpga_ring_cancel_req* r) {
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+    if (direction==0) {
+        check(generation==17 && timeout>0,"invalid RX settlement generation");
+        ++boundary.rx_cancel_calls;
+        if (boundary.rx_cancel_timeouts) {--boundary.rx_cancel_timeouts;errno=ETIMEDOUT;return -1;}
+        boundary.ring_pending.clear();
+        *r={};r->generation=generation;r->settled=1;r->status=8;return 0;
+    }
+#endif
     check(direction==1 && generation==boundary.tx_generation && timeout>0,"invalid settlement request");
     boundary.tx_cleanup_trace.push_back(100);
     if (boundary.tx_cancel_timeouts) {

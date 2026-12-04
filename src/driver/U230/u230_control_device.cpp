@@ -1,5 +1,6 @@
 #include "sdr/api/U230ControlDevice.hpp"
 #include "u230_control_protocol.hpp"
+#include "u230_pcie_transport.hpp"
 #include "u230_rx_dma_pump.hpp"
 #include "u230_tx_dma_pump.hpp"
 #include "u230_stream_capabilities.hpp"
@@ -7,7 +8,6 @@
 #ifndef U230_CONTROL_ONLY_TEST
 #include "u230_ad9361_controller.hpp"
 #endif
-#include <ant_pcie.h>
 
 #include <array>
 #include <algorithm>
@@ -17,7 +17,6 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
-#include <fcntl.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -25,10 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <sstream>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <system_error>
-#include <unistd.h>
 
 namespace sdr { namespace api {
 
@@ -39,9 +35,12 @@ public:
     using std::invalid_argument::invalid_argument;
 };
 
-struct fpga_deleter {
-    void operator()(fpga_t* value) const noexcept { fpga_close(value); }
-};
+using driver::u230::PcieTransport;
+using Direction = PcieTransport::Direction;
+
+constexpr uint32_t rx_feature_recovery = 0x8000;
+constexpr uint32_t rx_format_ready = 0x1000;
+constexpr uint32_t rx_state_fault = 8, rx_state_recovering = 9;
 
 [[noreturn]] void throw_errno(const std::string& action)
 {
@@ -63,22 +62,11 @@ bool is_local_register(uint32_t address)
 
 } // namespace
 
-class U230ControlDevice::Impl {
+class __attribute__((visibility("hidden"))) U230ControlDevice::Impl {
 public:
-    explicit Impl(int fpga_id)
-        : _fpga_id(fpga_id), _fpga(nullptr, fpga_deleter{})
+    explicit Impl(int fpga_id) : _pcie(fpga_id)
     {
-        if (fpga_id < 0) throw std::invalid_argument("U230 FPGA ID must be nonnegative");
-        acquire_lock();
-        errno = 0;
-        _fpga.reset(fpga_open(fpga_id));
-        try {
-            if (!_fpga) throw U230AccessError(errno, "open ant_pcie FPGA " + std::to_string(fpga_id));
-            identify();
-        } catch (...) {
-            release_lock();
-            throw;
-        }
+        identify();
     }
 
     U230StreamCapabilities stream_capabilities() {
@@ -101,17 +89,18 @@ public:
                                      std::chrono::milliseconds timeout=std::chrono::milliseconds(0)) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
 #ifdef IQTAXI_HAS_U230_CANCEL
-        fpga_ring_cancel_req result{};
+        PcieTransport::Settlement result{};
+        const auto direction = transmit ? Direction::Tx : Direction::Rx;
         if (generation) {
             if(timeout.count()<1 || timeout.count()>60000)
                 throw std::invalid_argument("U230 DMA cancellation timeout must be 1..60000 ms");
-            if(fpga_ring_cancel_all(_fpga.get(),transmit?1:0,generation,
-                                   static_cast<unsigned>(timeout.count()),&result))
+            if(_pcie.cancel_all(direction, generation,
+                                   static_cast<unsigned>(timeout.count()), result))
                 throw_errno("cancel U230 DMA ring (ownership retained on failure)");
-        } else if(fpga_ring_cancel_query(_fpga.get(),transmit?1:0,&result)) {
+        } else if(_pcie.cancel_query(direction, result)) {
             throw_errno("query U230 DMA ring cancellation ABI");
         }
-        return {result.generation,result.status,result.settled!=0};
+        return {result.generation,result.status,result.settled};
 #else
         (void)transmit;(void)generation;(void)timeout;
         throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 library lacks DMA cancellation ABI");
@@ -135,14 +124,6 @@ public:
                 throw std::runtime_error("U230 TX DAC-boundary ABORT timeout; DMA ownership retained");
             std::this_thread::sleep_for(std::chrono::microseconds(50));
         }
-    }
-
-    ~Impl()
-    {
-#ifndef U230_CONTROL_ONLY_TEST
-        _ad9361.reset();
-#endif
-        release_lock();
     }
 
     void require_rf_idle(bool allow_owned_level_update = false) {
@@ -307,7 +288,7 @@ public:
         const uint32_t packet_samples=(packet_bytes-16)/4;
         const uint32_t bytes=samples*4+16*((samples+packet_samples-1)/packet_samples);
         // Map before ARM. Coherent storage remains owned by the driver if a later DMA times out.
-        void* mapped=fpga_dma_buffer_map(_fpga.get(),1,2);
+        void* mapped=_pcie.map_dma(1, Direction::Rx);
         if(!mapped)throw_errno("map U230 ch1 SG C2H");
         command(1);
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
@@ -322,7 +303,7 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         errno=0;
-        const int count=fpga_dma_ch_mapped(_fpga.get(),1,2,bytes/4,5000);
+        const int count=_pcie.transfer_mapped(1, Direction::Rx, bytes/4, 5000);
         if(count!=int(bytes/4)) {
             _iq_fault=true; // Do not unmap/reuse, flush, retry, or pretend this cancelled the active DMA.
             if(count<0)throw_errno("U230 ch1 SG C2H capture (ownership requires inspection)");
@@ -334,6 +315,92 @@ public:
         command(7); // DMA really completed; buffer copy is complete.
         return result;
     }
+    U230RxRecoveryReport recover_rx(std::chrono::milliseconds timeout)
+    {
+#ifndef IQTAXI_HAS_U230_RX_RECOVERY
+        (void)timeout;
+        throw std::system_error(EOPNOTSUPP, std::generic_category(), "libant_pcie lacks U230 RX recovery");
+#else
+        if (timeout.count() < 1 || timeout.count() > 60000)
+            throw std::invalid_argument("U230 RX recovery timeout must be 1..60000 ms");
+        std::lock_guard<std::recursive_mutex> lock(_transaction_mutex);
+        if (_stream_active) throw U230StateError("wait for the current U230 RX call to exit before recovery");
+        if (_iq_fault || _poisoned) throw U230StateError("RX recovery cannot clear a shared or unknown U230 fault");
+        const auto deadline = control_clock::now() + timeout;
+        constexpr uint32_t base = driver::u230::axi_stream_base;
+        const auto read = [&](uint32_t offset) { return read_axi(base + offset, deadline); };
+        const auto remaining = [&]() {
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - control_clock::now());
+            if (left.count() <= 0)
+                throw std::system_error(ETIMEDOUT, std::generic_category(), "U230 RX DMA settlement deadline");
+            return static_cast<unsigned>(left.count());
+        };
+        if (read(0) != 2 || !(read(4) & rx_feature_recovery))
+            throw std::system_error(EOPNOTSUPP, std::generic_category(), "U230 FPGA lacks RECOVER_RX");
+        const uint32_t status = read(8);
+        const uint32_t state = (status >> 4) & 15;
+        if (!_rx_recovery && state != rx_state_fault && state != rx_state_recovering)
+            throw U230StateError("U230 RECOVER_RX requires RX FAULT or a pending recovery");
+        U230RxRecoveryReport report;
+        if (_rx_recovery) report = _rx_recovery->report;
+        else {
+            report.status_before = status;
+            report.error_code = read(0x0c);
+            report.pending_packets = read(0x64);
+            report.first_error_tick = read(0x6c);
+            report.first_error_tick |= uint64_t(read(0x70)) << 32;
+        }
+        if (_rx_ring_owned) {
+            PcieTransport::Settlement dma{};
+            if (_pcie.cancel_query(Direction::Rx, dma)) throw_errno("query U230 RX recovery DMA generation");
+            const uint32_t generation = dma.generation;
+            if (_pcie.cancel_all(Direction::Rx, generation, remaining(), dma))
+                throw_errno("settle U230 RX recovery DMA (buffers retained)");
+            if (!dma.settled || dma.generation != generation || !(dma.status & 8))
+                throw U230StateError("U230 RX recovery DMA did not prove matching quiescence");
+            if (_pcie.ring_close(Direction::Rx)) throw_errno("close U230 RX recovery DMA");
+            _rx_ring_owned = false;
+        }
+        if (_pcie.rx_recovery_guard(true)) throw_errno("acquire U230 RX recovery DMA guard");
+        try {
+            if (!_rx_recovery) {
+                const uint32_t submitted = read(0x40);
+                const bool join = state == rx_state_recovering;
+                if (!join) {
+                    struct RestoreWrite {
+                        bool& flag;
+                        bool previous;
+                        ~RestoreWrite() { flag = previous; }
+                    } restore{_stream_internal_write, _stream_internal_write};
+                    _stream_internal_write = true;
+                    write_axi(base + 0x3c, 9, deadline);
+                }
+                _rx_recovery = PendingRxRecovery{join ? submitted : submitted + 1u, report};
+            }
+            // Do not issue a CH0 transaction at the last instant just to poll
+            // an RX ACK. A genuine CH0 transport timeout still poisons CH0.
+            while (true) {
+                if (control_clock::now() >= deadline)
+                    throw std::system_error(ETIMEDOUT, std::generic_category(), "U230 RX recovery ACK pending; not cancelled");
+                if (read(0x44) == _rx_recovery->sequence) break;
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            if (read(0x48) || (read(8) & 0x10ffu) != rx_format_ready || read(0x0c) || read(0x64))
+                throw U230StateError("U230 RX recovery completed without clean RX format readiness");
+        } catch (...) {
+            if (_pcie.rx_recovery_guard(false)) _iq_fault = true;
+            throw;
+        }
+        if (_pcie.rx_recovery_guard(false)) {
+            _iq_fault = true;
+            throw_errno("release U230 RX recovery DMA guard");
+        }
+        _rx_recovery.reset();
+        _rx_fault = false;
+        return report;
+#endif
+    }
+
     U230RxStreamReport receive_rx_stream(const U230RxStreamOptions& options,
                                          const U230RxPacketConsumer& consume,
                                          const std::function<bool()>& should_stop = {},
@@ -351,7 +418,8 @@ public:
 #endif
         // 仅 setup/finish 持有控制锁。DMA 期间允许其他线程经 ch0 读取状态。
         std::unique_lock<std::recursive_mutex> guard(_transaction_mutex);
-        if (_iq_fault || _stream_active) throw std::runtime_error("U230 IQ session busy/faulted");
+        if (_iq_fault || _rx_fault || _rx_recovery || _stream_active)
+            throw std::runtime_error("U230 RX session busy/faulted");
         driver::u230::validate_peer_mode(options.channel_mask,options.sample_rate_hz,
                                          _tx_active,_tx_mask,_tx_rate_hz);
         if (_initialized_rate_hz && options.sample_rate_hz != _initialized_rate_hz)
@@ -362,7 +430,7 @@ public:
         const auto write = [&](uint32_t offset,uint32_t value) { write_axi(base+offset,value); };
         if (read(0) != 2 || (read(4)&0x603) != 0x603)
             throw std::runtime_error("continuous RX ABI v2 unavailable in this FPGA image");
-        const unsigned ring_depth = std::min(options.queue_depth, uint32_t(V3PCIE_RING_MAX_SLOTS));
+        const unsigned ring_depth = std::min(options.queue_depth, PcieTransport::max_ring_slots());
         if (open_ended) {
             if (!(read(4) & 0x4000))
                 throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 FPGA lacks RX packet STOP");
@@ -416,14 +484,16 @@ public:
         } catch (const std::invalid_argument&) { _stream_internal_write=false;throw; }
           catch (...) { _stream_internal_write=false;_iq_fault=true;throw; }
         _stream_internal_write = false;
-        if (fpga_rx_ring_setup(_fpga.get(), 1, ring_depth, options.packets_per_dma*4096))
+        if (_pcie.ring_setup(Direction::Rx, 1, ring_depth, options.packets_per_dma*4096))
             throw_errno("setup queued U230 RX (FPGA queue ABI v1 required)");
+        _rx_ring_owned = true;
         bool started = false, stopping = false;
 #ifdef IQTAXI_HAS_U230_RX_STOP
-        fpga_ring_cancel_req stop_status{};
-        if (open_ended && fpga_rx_ring_stop_query(_fpga.get(),&stop_status)) {
+        PcieTransport::Settlement stop_status{};
+        if (open_ended && _pcie.rx_stop_query(stop_status)) {
             const int error = errno;
-            if (fpga_rx_ring_close(_fpga.get())) _iq_fault = true;
+            if (_pcie.ring_close(Direction::Rx)) _iq_fault = true;
+            else _rx_ring_owned = false;
             throw std::system_error(error,std::generic_category(),"query U230 RX STOP ABI");
         }
         const uint32_t generation = stop_status.generation;
@@ -445,16 +515,16 @@ public:
             guard.unlock();
             auto reap_deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
             auto report = driver::u230::run_rx_queued_pump(options,
-                [&](unsigned slot) { return static_cast<uint8_t*>(fpga_rx_ring_buffer(_fpga.get(), slot)); },
+                [&](unsigned slot) { return _pcie.ring_buffer(Direction::Rx, slot); },
                 [&](unsigned slot, unsigned bytes) {
-                    if (fpga_rx_ring_submit(_fpga.get(), slot, bytes/4)) throw_errno("submit queued U230 RX");
+                    if (_pcie.ring_submit(Direction::Rx, slot, bytes/4)) throw_errno("submit queued U230 RX");
 #ifdef IQTAXI_HAS_U230_RX_STOP
                     if (!started) ++posted;
 #endif
                 },
                 [&] {
-                    fpga_rx_ring_req completion{};
-                    if (fpga_rx_ring_reap(_fpga.get(), &completion, open_ended && !stopping ? 10 : 5000)) {
+                    PcieTransport::Completion completion{};
+                    if (_pcie.ring_reap(Direction::Rx, completion, open_ended && !stopping ? 10 : 5000)) {
                         if (open_ended && !stopping && errno == ETIMEDOUT &&
                             std::chrono::steady_clock::now() < reap_deadline)
                             return driver::u230::QueuedRxCompletion{0,0,-EAGAIN};
@@ -492,15 +562,16 @@ public:
                     const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now());
                     if (left.count() <= 0)
                         throw std::system_error(ETIMEDOUT,std::generic_category(),"U230 RX source STOP deadline");
-                    if (fpga_rx_ring_stop(_fpga.get(),generation,static_cast<unsigned>(left.count()),&stop_status))
+                    if (_pcie.rx_stop(generation, static_cast<unsigned>(left.count()), stop_status))
                         throw_errno("settle U230 RX STOP (ownership retained on failure)");
                     if (!stop_status.settled || stop_status.generation != generation || !(stop_status.status & 0x20))
                         throw std::runtime_error("U230 RX STOP did not settle the matching drain generation");
                     stopping = true;
 #endif
                 });
-            if (fpga_rx_ring_close(_fpga.get())) throw_errno("close drained U230 RX ring");
             guard.lock();
+            if (_pcie.ring_close(Direction::Rx)) throw_errno("close drained U230 RX ring");
+            _rx_ring_owned = false;
             const auto deadline = std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
             while (((read(8)>>4)&15) != 7) {
                 if (read(0x0c) || std::chrono::steady_clock::now() >= deadline)
@@ -525,23 +596,27 @@ public:
                 if (open_ended) {
                     _stream_internal_write = false;
                     _stream_active = false;
-                    _iq_fault = true; // Release only after the original DMA generation settles.
-                    if (fpga_ring_cancel_all(_fpga.get(), 0, generation, 100, &stop_status))
-                        throw_errno("settle U230 RX after late start");
-                    if (!stop_status.settled || stop_status.generation != generation)
-                        throw std::runtime_error("late U230 RX start did not settle the matching DMA ring");
-                    for (unsigned slot = 0; slot < posted; ++slot) {
-                        fpga_rx_ring_req terminal{};
-                        if (fpga_rx_ring_reap(_fpga.get(), &terminal, 100)) throw_errno("reap late U230 RX slot");
-                        if (terminal.slot != slot || terminal.error != -ECANCELED || terminal.length_dw)
-                            throw std::runtime_error("unexpected DMA terminal after late U230 RX start");
+                    try {
+                        if (_pcie.cancel_all(Direction::Rx, generation, 100, stop_status))
+                            throw_errno("settle U230 RX after late start");
+                        if (!stop_status.settled || stop_status.generation != generation)
+                            throw std::runtime_error("late U230 RX start did not settle the matching DMA ring");
+                        for (unsigned slot = 0; slot < posted; ++slot) {
+                            PcieTransport::Completion terminal{};
+                            if (_pcie.ring_reap(Direction::Rx, terminal, 100)) throw_errno("reap late U230 RX slot");
+                            if (terminal.slot != slot || terminal.error != -ECANCELED || terminal.length_dw)
+                                throw std::runtime_error("unexpected DMA terminal after late U230 RX start");
+                        }
+                        if (_pcie.ring_close(Direction::Rx)) throw_errno("close late U230 RX ring");
+                        _rx_ring_owned = false;
+                    } catch (...) {
+                        _iq_fault = true;
+                        throw;
                     }
-                    if (fpga_rx_ring_close(_fpga.get())) throw_errno("close late U230 RX ring");
-                    _iq_fault = false;
                     throw;
                 }
             } catch (...) {}
-            if (open_ended && !stopping) {
+            if (open_ended && !stopping && _rx_ring_owned) {
                 _stream_internal_write = true;
                 if (started) {
                     try {
@@ -549,17 +624,27 @@ public:
                         if (source_state == 2 || source_state == 4) command(2);
                     } catch (...) {} // DMA recovery is separate from the source ACK.
                 }
-                (void)fpga_ring_cancel_all(_fpga.get(),0,generation,100,&stop_status);
+                (void)_pcie.cancel_all(Direction::Rx, generation, 100, stop_status);
             }
 #else
             (void)started;
 #endif
             _stream_internal_write = false;
             _stream_active = false;
-            _iq_fault = true;
+            // Only a verified, direction-local source fault may be cleared
+            // by RECOVER_RX. Do not clear a prior shared fault here or there.
+            bool rx_source_fault = false;
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+            if (!_poisoned) {
+                try { rx_source_fault = ((read(8) >> 4) & 15) == rx_state_fault && read(0x0c) != 0; }
+                catch (...) {} // Unknown control/source state stays fail-closed.
+            }
+#endif
+            if (rx_source_fault) _rx_fault = true;
+            else _iq_fault = true;
             // Close succeeds only after every DMA completion. EBUSY retains all
             // in-flight buffers and mappings; the session requires recovery.
-            (void)fpga_rx_ring_close(_fpga.get());
+            if (_rx_ring_owned && !_pcie.ring_close(Direction::Rx)) _rx_ring_owned = false;
             throw;
         }
     }
@@ -613,15 +698,9 @@ public:
         if (!driver::u230::supports_ordered_tx_stop(read(0), tx_features))
             throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 FPGA lacks ordered TX EOB/STOP");
         if (read(8)&busy) throw U230StateError("previous U230 TX session must finish/recover");
-        command(7,short_deadline());
-        try {
-            driver::u230::prepare_channel_mode(true,options.channel_mask,options.sample_rate_hz,
-                _stream_active,_stream_mask,_stream_rate_hz,
-                [&](uint32_t address){return read_axi(address);},
-                [&](uint32_t address,uint32_t value){write(address-base,value);});
-        } catch (const std::invalid_argument&) {throw;}
-          catch (...) {_iq_fault=true;throw;}
-        if (fpga_tx_ring_setup(_fpga.get(),1,options.queue_depth,options.packets_per_dma*4096))
+        // Do not touch the TX source or the shared channel mode until the
+        // host has acquired the ring. ENOMEM is then a retryable TX-only error.
+        if (_pcie.ring_setup(Direction::Tx, 1, options.queue_depth, options.packets_per_dma*4096))
             throw_errno("setup U230 ordered TX queue");
         bool ring_open=true, started=false;
         uint32_t generation=0;
@@ -631,8 +710,8 @@ public:
         _tx_mask=options.channel_mask;
         _tx_rate_hz=options.sample_rate_hz;
         auto reap=[&](std::chrono::milliseconds timeout){
-            fpga_rx_ring_req completion{};
-            if (fpga_tx_ring_reap(_fpga.get(),&completion,static_cast<unsigned>(timeout.count()))) {
+            PcieTransport::Completion completion{};
+            if (_pcie.ring_reap(Direction::Tx, completion, static_cast<unsigned>(timeout.count()))) {
                 if (errno==ETIMEDOUT || errno==EAGAIN)
                     return driver::u230::QueuedTxCompletion{0,0,-EAGAIN};
                 throw_errno("reap U230 ordered TX");
@@ -650,15 +729,15 @@ public:
             return driver::u230::QueuedTxCompletion{completion.slot,completion.length_dw*4,completion.error};
         };
         auto close_ring=[&]{
-            if (fpga_tx_ring_close(_fpga.get())) throw_errno("release U230 TX ring");
+            if (_pcie.ring_close(Direction::Tx)) throw_errno("release U230 TX ring");
             ring_open=false;
         };
         auto settle=[&](clock::time_point deadline, bool discard){
             check_deadline(deadline);
             const auto timeout=std::chrono::ceil<std::chrono::milliseconds>(deadline-clock::now()).count();
-            fpga_ring_cancel_req settlement{};
-            if (!generation || timeout<=0 || fpga_ring_cancel_all(_fpga.get(),1,generation,
-                static_cast<unsigned>(std::min<int64_t>(timeout,60000)),&settlement)) {
+            PcieTransport::Settlement settlement{};
+            if (!generation || timeout<=0 || _pcie.cancel_all(Direction::Tx, generation,
+                static_cast<unsigned>(std::min<int64_t>(timeout,60000)), settlement)) {
                 if (!generation) throw U230StateError("U230 ordered TX generation unknown");
                 if (timeout<=0) check_deadline(deadline);
                 throw_errno("settle U230 ordered TX ring");
@@ -713,6 +792,14 @@ public:
             } catch (...) {}
         };
         try {
+            command(7,short_deadline());
+            try {
+                driver::u230::prepare_channel_mode(true,options.channel_mask,options.sample_rate_hz,
+                    _stream_active,_stream_mask,_stream_rate_hz,
+                    [&](uint32_t address){return read_axi(address);},
+                    [&](uint32_t address,uint32_t value){write(address-base,value);});
+            } catch (const std::invalid_argument&) {throw;}
+              catch (...) {_iq_fault=true;throw;}
             generation=dma_ring_status(true).generation;
             if (!generation) throw U230StateError("U230 TX ring has no active generation");
             write(0x20,0);
@@ -728,12 +815,12 @@ public:
                                                   first-now,options.sample_rate_hz);
             guard.unlock();
             auto result=driver::u230::run_tx_ordered_pump(options,first,launch,stop_timeout,
-                [&](unsigned slot){return static_cast<uint8_t*>(fpga_tx_ring_buffer(_fpga.get(),slot));},
+                [&](unsigned slot){return _pcie.ring_buffer(Direction::Tx, slot);},
                 [&](unsigned slot,unsigned bytes){
                     if (slot>=options.queue_depth || pending_words[slot])
                         throw U230StateError("U230 TX DMA submit for unavailable slot " + std::to_string(slot));
                     const auto words=bytes/4;
-                    if (fpga_tx_ring_submit(_fpga.get(),slot,words)) throw_errno("submit U230 ordered TX");
+                    if (_pcie.ring_submit(Direction::Tx, slot, words)) throw_errno("submit U230 ordered TX");
                     pending_words[slot]=words;
                     ++outstanding;
                 },reap,[&]{started=true;command(1,short_deadline());},should_stop,
@@ -844,7 +931,7 @@ public:
                 [&](uint32_t a){return read_axi(a);},[&](uint32_t a,uint32_t v){write(a-base,v);});
         } catch (const std::invalid_argument&) { throw; }
           catch (...) { _iq_fault=true;throw; }
-        auto* mapped = static_cast<uint8_t*>(fpga_dma_buffer_map(_fpga.get(),1,3));
+        auto* mapped = static_cast<uint8_t*>(_pcie.map_dma(1, Direction::Tx));
         if (!mapped) throw_errno("map U230 H2C SG buffer");
         // Precompute payload before enabling TX, so startup CPU work cannot
         // consume the future timestamp margin. Headers are stamped per DMA.
@@ -887,7 +974,7 @@ public:
         };
         try {
             if(options.use_queued_dma) {
-                if(fpga_tx_ring_setup(_fpga.get(),1,options.queue_depth,options.packets_per_dma*4096)==0)
+                if(_pcie.ring_setup(Direction::Tx, 1, options.queue_depth, options.packets_per_dma*4096)==0)
                     queue_setup=true;
                 else if(errno!=EOPNOTSUPP && errno!=ENOTTY)
                     throw_errno("setup queued U230 TX");
@@ -897,13 +984,13 @@ public:
                 guard.unlock();
                 dma_ownership_uncertain=true;
                 report=driver::u230::run_tx_queued_pump(options,report.first_tick,
-                    [&](unsigned slot) { return static_cast<uint8_t*>(fpga_tx_ring_buffer(_fpga.get(),slot)); },
+                    [&](unsigned slot) { return _pcie.ring_buffer(Direction::Tx, slot); },
                     [&](unsigned slot,unsigned bytes) {
-                        if(fpga_tx_ring_submit(_fpga.get(),slot,bytes/4))throw_errno("submit queued U230 TX");
+                        if(_pcie.ring_submit(Direction::Tx, slot, bytes/4))throw_errno("submit queued U230 TX");
                     },
                     [&] {
-                        fpga_rx_ring_req completion{};
-                        if(fpga_tx_ring_reap(_fpga.get(),&completion,5000))throw_errno("reap queued U230 TX");
+                        PcieTransport::Completion completion{};
+                        if(_pcie.ring_reap(Direction::Tx, completion, 5000))throw_errno("reap queued U230 TX");
                         return driver::u230::QueuedTxCompletion{completion.slot,completion.length_dw*4,completion.error};
                     },
                     [&] {
@@ -918,7 +1005,7 @@ public:
                             std::atomic_signal_fence(std::memory_order_seq_cst);
                     },produce);
                 dma_ownership_uncertain=false;
-                if(fpga_tx_ring_close(_fpga.get()))throw_errno("close drained U230 TX queue");
+                if(_pcie.ring_close(Direction::Tx))throw_errno("close drained U230 TX queue");
                 queue_setup=false;
             } else {
                 command(1); // Before H2C: a full queue must never block ch0 START.
@@ -956,7 +1043,7 @@ public:
                         uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(submitted-previous_completion).count()));
                     timing.gap_ns=ns_between(submitted,previous_completion);
                     host_phase="dma";dma_ownership_uncertain=true;
-                    const int result = fpga_dma_ch_mapped(_fpga.get(),1,3,count*1024,5000);
+                    const int result = _pcie.transfer_mapped(1, Direction::Tx, count*1024, 5000);
                     const int dma_errno=errno;
                     previous_completion = std::chrono::steady_clock::now();
                     timing.result=result;timing.dma_ns=ns_between(previous_completion,submitted);
@@ -999,7 +1086,7 @@ public:
         } catch (...) {
             const auto failure=std::current_exception();
             if (!guard.owns_lock()) guard.lock();
-            if(queue_setup && !dma_ownership_uncertain) (void)fpga_tx_ring_close(_fpga.get());
+            if(queue_setup && !dma_ownership_uncertain) (void)_pcie.ring_close(Direction::Tx);
             _tx_active = false;
             _iq_fault = true; // A DMA timeout does not cancel device ownership.
             std::ostringstream detail;
@@ -1037,15 +1124,6 @@ public:
             }
             try { std::rethrow_exception(failure); }
             catch(const std::exception& e) { throw std::runtime_error(std::string(e.what())+detail.str()); }
-        }
-    }
-
-    void release_lock() noexcept
-    {
-        if (_lock_fd >= 0) {
-            (void)::flock(_lock_fd, LOCK_UN);
-            (void)::close(_lock_fd);
-            _lock_fd = -1;
         }
     }
 
@@ -1374,9 +1452,9 @@ public:
             if (result < 0) throw_errno(action);
             throw std::runtime_error(std::string(action) + " returned a short transfer");
         };
-        check_dma(fpga_bl_h2c_ch(_fpga.get(), channel, request.data(), RequestWords, timeout_ms),
+        check_dma(_pcie.block_write(channel, request.data(), RequestWords, timeout_ms),
                   RequestWords, "send U230 Flash CH2 request");
-        check_dma(fpga_bl_c2h_ch(_fpga.get(), channel, reply.data(), ResponseWords, timeout_ms),
+        check_dma(_pcie.block_read(channel, reply.data(), ResponseWords, timeout_ms),
                   ResponseWords, "read U230 Flash CH2 response");
         if ((reply[0] & 0x00ffffff) != abi_magic || reply[1] != request[1]) {
             _flash_fault = true;
@@ -1584,20 +1662,6 @@ public:
     }
 
 private:
-    void acquire_lock()
-    {
-        const std::string path = "/run/lock/iqtaxi-u230-" + std::to_string(_fpga_id) + ".lock";
-        _lock_fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0666);
-        if (_lock_fd < 0) throw U230AccessError(errno, "open U230 control lock " + path);
-        (void)::fchmod(_lock_fd, 0666);
-        if (::flock(_lock_fd, LOCK_EX | LOCK_NB) != 0) {
-            const int error = errno;
-            (void)::close(_lock_fd);
-            _lock_fd = -1;
-            throw U230AccessError(error, "U230 control device is busy");
-        }
-    }
-
     driver::u230::response transact(driver::u230::request req,
                                     control_clock::time_point deadline=control_clock::time_point::max())
     {
@@ -1621,12 +1685,12 @@ private:
         driver::u230::response response;
         try {
             errno = 0;
-            const int sent = fpga_bl_h2c_ch(_fpga.get(), 0, tx.data(), 8, send_timeout);
+            const int sent = _pcie.block_write(0, tx.data(), 8, send_timeout);
             if (sent < 0) throw_errno("U230 ch0 H2C control request");
             if (sent != 8) throw std::runtime_error("U230 ch0 H2C returned a short DWORD count");
 
             errno = 0;
-            const int received = fpga_bl_c2h_ch(_fpga.get(), 0, rx.data(), 8, remaining_ms());
+            const int received = _pcie.block_read(0, rx.data(), 8, remaining_ms());
             if (received < 0) throw_errno("U230 ch0 C2H control response");
             if (received != 8) throw std::runtime_error("U230 ch0 C2H returned a short DWORD count");
 
@@ -1710,12 +1774,17 @@ private:
         _info.capabilities = response.values[2];
     }
 
-    int _fpga_id;
-    std::unique_ptr<fpga_t, fpga_deleter> _fpga;
-    int _lock_fd = -1;
+    PcieTransport _pcie;
     uint32_t _next_seq = 0;
     bool _poisoned = false;
     bool _iq_fault = false;
+    bool _rx_fault = false;
+    bool _rx_ring_owned = false;
+    struct PendingRxRecovery {
+        uint32_t sequence;
+        U230RxRecoveryReport report;
+    };
+    std::optional<PendingRxRecovery> _rx_recovery;
     bool _flash_fault = false;
     unsigned _board_services_abi = 0;
     bool _stream_active = false;
@@ -1799,6 +1868,7 @@ void U230ControlDevice::muteRfTx() { _impl->mute_rf_tx(); }
 U230Ad9361Report U230ControlDevice::initializeAd9361(const U230Ad9361Options& options) { return _impl->initialize_ad9361(options); }
 #endif
 const U230ControlInfo& U230ControlDevice::info() const { return _impl->info(); }
+U230RxRecoveryReport U230ControlDevice::recoverRx(std::chrono::milliseconds timeout) { return _impl->recover_rx(timeout); }
 U230StreamCapabilities U230ControlDevice::getStreamCapabilities() { return _impl->stream_capabilities(); }
 U230TimeSnapshot U230ControlDevice::getTimeSnapshot() { return _impl->time_operation(1); }
 U230TimeSnapshot U230ControlDevice::getTimeSnapshotWithRate(bool& rate_valid) {
@@ -1876,6 +1946,11 @@ std::vector<uint8_t> U230ControlDevice::readFlash(U230FlashRead operation, uint3
 }
 
 uint32_t U230ControlDevice::readAxi32(uint32_t address) { return _impl->read_axi(address); }
-void U230ControlDevice::writeAxi32(uint32_t address, uint32_t value) { _impl->write_axi(address, value); }
+void U230ControlDevice::writeAxi32(uint32_t address, uint32_t value)
+{
+    if (address == driver::u230::axi_stream_base + 0x3c && value == 9)
+        throw U230StateError("use recoverRx() to settle and guard RX DMA before RECOVER_RX");
+    _impl->write_axi(address, value);
+}
 
 }} // namespace sdr::api
