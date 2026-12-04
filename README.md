@@ -18,6 +18,12 @@ make
 不会查找 SoapySDR、UHD、GNU Radio、SDR++ 或 SDRangel 的依赖。
 GUI 本身仍需要 OpenGL、GLFW3、GLEW 和 pkg-config 等基础开发依赖。
 
+## U230 Linux 2R2T 控制台
+
+专用 ImGui 控制台直接使用 IQTAXI 收发，支持双通道频谱、时域、测试信号和运行时射频参数调整。
+该示例默认不编译，可用 `-DENABLE_U230_GUI_DEMO=ON` 启用。
+构建、启动、模拟和实板验证方法见 [U230 Linux GUI 使用说明](src/example/u230/gui_demo/linux/README.md)。
+
 ## 手动启用插件
 
 安装对应应用的开发依赖后，在 `build` 目录重新运行 CMake，按需启用插件：

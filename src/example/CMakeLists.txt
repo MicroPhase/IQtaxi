@@ -60,6 +60,10 @@ if(ENABLE_U230_PCIE)
     add_iqtaxi_example(u230_peripheral_smoke u230/u230_peripheral_smoke.cpp)
 endif()
 
+if(ENABLE_U230_GUI_DEMO)
+    add_subdirectory(u230/gui_demo)
+endif()
+
 find_package(OpenGL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW3 REQUIRED glfw3)

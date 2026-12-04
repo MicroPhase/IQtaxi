@@ -14,6 +14,10 @@ option(ENABLE_E100 "Build E100 module" ON)
 option(ENABLE_E200 "Build E200 module" ON)
 option(ENABLE_WIN "Build Windows static libraries (MXE)" OFF)
 option(ENABLE_U230_PCIE "Build the U230 control backend using libant_pcie" ON)
+option(ENABLE_U230_GUI_DEMO "Build the native U230 2R2T diagnostic GUI (Linux)" OFF)
+if(ENABLE_U230_GUI_DEMO AND (NOT ENABLE_U230_PCIE OR ENABLE_WIN OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    message(FATAL_ERROR "ENABLE_U230_GUI_DEMO requires Linux and ENABLE_U230_PCIE")
+endif()
 
 # Host application integrations are opt-in so the native GUI/API build does
 # not require third-party SDR application SDKs.
