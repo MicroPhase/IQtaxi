@@ -58,6 +58,14 @@ uint32_t u230_device_capabilities::setTxAttenuation(size_t channel, uint32_t att
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     return _control->setTxAttenuation(channel, attenuation_mdB);
 }
+void u230_device_capabilities::prepareRxRestart() {
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    _control->prepareRxRestart();
+}
+void u230_device_capabilities::muteRfTx() {
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    _control->muteRfTx();
+}
 std::string u230_device_capabilities::readGpsRmc()
 {
     std::lock_guard<std::mutex> lock(_gps_mutex);

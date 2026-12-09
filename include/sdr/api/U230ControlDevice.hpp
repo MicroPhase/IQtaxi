@@ -97,6 +97,8 @@ public:
     // settlement; does not restart the stream or change TX, RF or time.
     // If the FPGA ACK times out, retry on this handle to observe completion.
     U230RxRecoveryReport recoverRx(std::chrono::milliseconds timeout = std::chrono::milliseconds(1000));
+    // Verify both streams are safe for restart, recovering a known RX fault first.
+    void prepareRxRestart();
 
     // Holds exclusive control for the complete no-OS init + four-component PN validation.
     U230Ad9361Report initializeAd9361(const U230Ad9361Options& options = {});

@@ -43,6 +43,11 @@ int main() {
     const auto anchor=Clock::time_point(std::chrono::seconds(1));
     check(checked_startup_deadline(anchor,61440000,61440000)==anchor+std::chrono::seconds(1));
     check(checked_startup_deadline(anchor,3,2)==anchor+std::chrono::milliseconds(1500));
+    check(sdr::api::u230ScaleTime(UINT64_MAX, UINT64_MAX, UINT64_MAX) == UINT64_MAX);
+    check(sdr::api::u230ScaleTime(UINT64_MAX, 2, 3) == 12297829382473034410ull);
+    rejected([]{sdr::api::u230ScaleTime(UINT64_MAX, 2, 1);});
+    check(checked_startup_deadline(Clock::time_point::min(), 1, 1) ==
+          Clock::time_point::min() + std::chrono::seconds(1));
     rejected([&]{checked_startup_deadline(anchor,UINT64_MAX,1);});
     rejected([&]{checked_startup_deadline(anchor,UINT64_MAX,61440000);});
     rejected([&]{checked_startup_deadline(Clock::time_point::max()-std::chrono::nanoseconds(10),1,1);});

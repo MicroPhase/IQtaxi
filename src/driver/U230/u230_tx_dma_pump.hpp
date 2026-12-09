@@ -187,6 +187,12 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
         if (!buffers[i]) throw std::runtime_error("ordered TX ring mapping unavailable");
     }
     bool continued=completion_buffer;
+    auto continuation_time=launch;
+#ifdef _WIN32
+    // At 61.44 MS/s the 32-packet preload covers only 266 us in 2T mode.
+    // Allow time for Windows to dispatch the first full DMA before playback.
+    continuation_time-=std::chrono::milliseconds(1);
+#endif
     while (!stop()) {
         // Legacy transport can block peer reads behind a full TX packet RAM.
         // A Completion buffer permits filling the DMA ring before launch.
@@ -226,10 +232,20 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
                     std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-begin).count()));
                 if (source && !filled) break;
                 if (accepted && !continued) {
-                    while ((source || !stop()) && clock::now()<launch) {
+                    while (source || !stop()) {
+                        const auto remaining=continuation_time-clock::now();
+                        if (remaining<=clock::duration::zero()) break;
                         if (source) check_deadline();
-                        if (launch-clock::now()>std::chrono::microseconds(200))
+#ifdef _WIN32
+                        // A short sleep can still consume a scheduler tick.
+                        // Keep the final wait below that granularity in user space.
+                        constexpr auto spin_window=std::chrono::milliseconds(20);
+                        if (remaining>spin_window)
+                            std::this_thread::sleep_for(remaining-spin_window);
+#else
+                        if (remaining>std::chrono::microseconds(200))
                             std::this_thread::sleep_for(std::chrono::microseconds(50));
+#endif
                     }
                     continued=true;
                     progress_deadline=next_progress_deadline();
