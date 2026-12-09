@@ -7,6 +7,9 @@ function(add_iqtaxi_example target source)
 endfunction()
 
 if(ENABLE_WIN)
+    if(ENABLE_U230_GUI_DEMO)
+        add_subdirectory(u230/gui_demo)
+    endif()
     if(WIN32 AND ENABLE_U230_PCIE AND ANT_PCIE_WINDOWS_INCLUDE_DIR)
         add_iqtaxi_example(u230_ctrl_smoke u230/u230_ctrl_smoke.cpp)
         add_executable(u230_windows_get_info

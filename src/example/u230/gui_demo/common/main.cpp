@@ -1,8 +1,12 @@
 #include "session.hpp"
 #include "imgui.h"
+#ifdef _WIN32
+#include "../windows/desktop.hpp"
+#else
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <GLFW/glfw3.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -168,7 +172,12 @@ struct Panel {
         ImGui::SameLine(0, 14);
         ImGui::TextColored(quiet, "IQTAXI  /  Radio console");
         ImGui::SameLine(0, 22);
-        ImGui::TextColored(s.mock ? warn : accent, "%s", s.mock ? "SIMULATION" : "LINUX PCIE");
+#ifdef _WIN32
+        constexpr auto transport = "WINDOWS PCIE";
+#else
+        constexpr auto transport = "LINUX PCIE";
+#endif
+        ImGui::TextColored(s.mock ? warn : accent, "%s", s.mock ? "SIMULATION" : transport);
         ImGui::Spacing();
         ImGui::BeginDisabled(s.busy);
         if (!s.connected) {
@@ -213,7 +222,10 @@ struct Panel {
         }
         ImGui::PushTextWrapPos();
         if (s.busy) ImGui::TextColored(accent, "%s", s.reconfiguring ? "Applying RF settings..." : "Device operation in progress...");
-        else if (!s.error.empty()) ImGui::TextColored(warn, "%s", s.error.c_str());
+        else if (!s.error.empty()) {
+            ImGui::TextColored(warn, "%s", s.error.c_str());
+            if (!s.notice.empty()) ImGui::TextColored(quiet, "%s", s.notice.c_str());
+        }
         else if (!input_error.empty()) ImGui::TextColored(warn, "%s", input_error.c_str());
         else ImGui::TextColored(quiet, "%s", s.notice.empty() ? "Two RX lanes / two TX lanes" : s.notice.c_str());
         ImGui::PopTextWrapPos();
@@ -431,10 +443,11 @@ struct Panel {
     }
 };
 
+#ifndef _WIN32
 struct Desktop {
     GLFWwindow* window = nullptr;
     bool glfw = false, context = false, platform = false, graphics = false;
-    bool init(bool hidden)
+    bool open(bool hidden)
     {
         glfwSetErrorCallback([](int, const char* why) { std::fprintf(stderr, "GLFW: %s\n", why); });
         if (!(glfw = glfwInit())) return false;
@@ -446,9 +459,51 @@ struct Desktop {
         glfwSetWindowSizeLimits(window, 960, 650, GLFW_DONT_CARE, GLFW_DONT_CARE);
         glfwMakeContextCurrent(window);
         glfwSwapInterval(hidden ? 0 : 1);
+        return true;
+    }
+    bool bind()
+    {
+        if (!(platform = ImGui_ImplGlfw_InitForOpenGL(window, true))) return false;
+        graphics = ImGui_ImplOpenGL3_Init("#version 130");
+        return graphics;
+    }
+    bool poll() { glfwPollEvents(); return glfwWindowShouldClose(window); }
+    void new_frame()
+    {
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+    }
+    bool render()
+    {
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+        if (width && height) {
+            glViewport(0, 0, width, height);
+            glClearColor(0.06f, 0.09f, 0.13f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            glfwSwapBuffers(window);
+        }
+        return true;
+    }
+    void wait() { glfwWaitEventsTimeout(0.025); }
+    ~Desktop()
+    {
+        if (graphics) ImGui_ImplOpenGL3_Shutdown();
+        if (platform) ImGui_ImplGlfw_Shutdown();
+        if (context) ImGui::DestroyContext();
+        if (window) glfwDestroyWindow(window);
+        if (glfw) glfwTerminate();
+    }
+};
+#endif
+
+bool init(Desktop& desktop, bool hidden)
+{
+        if (!desktop.open(hidden)) return false;
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
-        context = true;
+        desktop.context = true;
         auto& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.Fonts->AddFontDefaultVector();
@@ -468,69 +523,141 @@ struct Desktop {
         color[ImGuiCol_FrameBg] = {0.11f, 0.16f, 0.24f, 1.f};
         color[ImGuiCol_Button] = {0.14f, 0.31f, 0.48f, 1.f};
         color[ImGuiCol_Header] = {0.13f, 0.28f, 0.43f, 1.f};
-        if (!(platform = ImGui_ImplGlfw_InitForOpenGL(window, true))) return false;
-        graphics = ImGui_ImplOpenGL3_Init("#version 130");
-        return graphics;
-    }
-    ~Desktop()
-    {
-        if (graphics) ImGui_ImplOpenGL3_Shutdown();
-        if (platform) ImGui_ImplGlfw_Shutdown();
-        if (context) ImGui::DestroyContext();
-        if (window) glfwDestroyWindow(window);
-        if (glfw) glfwTerminate();
-    }
-};
+        return desktop.bind();
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    const ConsoleQuickEditGuard console_quick_edit;
+#endif
     const bool smoke = argc == 2 && std::strcmp(argv[1], "--smoke-test") == 0;
+    const bool rx_only = argc == 2 && std::strcmp(argv[1], "--hardware-rx-smoke") == 0;
+    const bool restart_tx = argc == 2 && std::strcmp(argv[1], "--hardware-restart-61m") == 0;
+    const bool full_rate = restart_tx || (argc == 2 && std::strcmp(argv[1], "--hardware-smoke-61m") == 0);
+    const int rf_lane = argc == 2 && std::strcmp(argv[1], "--bench-tx1") == 0 ? 0 :
+                        argc == 2 && std::strcmp(argv[1], "--bench-tx2") == 0 ? 1 : -1;
+    const bool hardware = rx_only || full_rate || rf_lane >= 0 ||
+                          (argc == 2 && std::strcmp(argv[1], "--hardware-smoke") == 0);
     const bool mock = smoke || (argc == 2 && std::strcmp(argv[1], "--mock") == 0);
-    if (argc != 1 && !mock) { std::fprintf(stderr, "Usage: %s [--mock | --smoke-test]\n", argv[0]); return 2; }
+    if (argc != 1 && !mock && !hardware) {
+        std::fprintf(stderr, "Usage: %s [--mock | --smoke-test | --hardware-rx-smoke | --hardware-smoke | --hardware-smoke-61m | --hardware-restart-61m | --bench-tx1 | --bench-tx2]\n",
+                     argv[0]);
+        return 2;
+    }
     Desktop desktop;
-    if (!desktop.init(smoke)) { std::fprintf(stderr, "Cannot initialize GLFW/OpenGL/ImGui\n"); return 1; }
+    if (!init(desktop, smoke)) { std::fprintf(stderr, "Cannot initialize the U230 desktop renderer\n"); return 1; }
     Session session(mock);
     Panel panel;
-    auto* window = desktop.window;
     bool closing = false;
-    const auto deadline = Clock::now() + std::chrono::seconds(7);
+    bool verified = false, rf_detected = false;
+    float quiet_peak = display_floor_dbfs;
+    float on_delta = 0, on_snr = 0;
+    const auto deadline = Clock::now() + std::chrono::seconds(hardware ? 180 : 7);
     int smoke_phase = 0;
+    unsigned completed_tx_runs = 0;
     while (true) {
-        glfwPollEvents();
-        closing |= glfwWindowShouldClose(window);
+        closing |= desktop.poll();
         const auto s = session.state();
         if (closing && !s.busy) {
             if (!s.connected) {
                 if (!s.error.empty()) std::fprintf(stderr, "U230 shutdown: %s\n", s.error.c_str());
-                return s.error.empty() ? 0 : 1;
+                if (!s.error.empty() || ((smoke || hardware) && !verified)) return 1;
+                return rf_lane >= 0 && !rf_detected ? 3 : 0;
             }
             session.submit(Action::disconnect);
         }
-        if (smoke) {
+        if (smoke || hardware) {
             if (Clock::now() >= deadline || !s.error.empty()) {
-                std::fprintf(stderr, "U230 mock window smoke failed at phase %d: %s\n", smoke_phase, s.error.c_str());
+                std::fprintf(stderr, "U230 window smoke failed at phase %d: %s\n", smoke_phase, s.error.c_str());
                 return 1;
             }
-            if (smoke_phase == 0 && session.submit(Action::connect)) ++smoke_phase;
+            if (smoke_phase == 0) {
+                auto rf = default_rf();
+                if (hardware) rf.rx_lo_hz = rf.tx_lo_hz = 1850000000;
+                if (full_rate || rf_lane >= 0) {
+                    rf.sample_rate_hz = 61440000;
+                    rf.rx_bandwidth_hz = rf.tx_bandwidth_hz = 56000000;
+                }
+                if (rf_lane >= 0) rf.tx_attenuation_mdB[1 - rf_lane] = 89750;
+                if (session.submit(Action::connect, rf)) ++smoke_phase;
+            }
             else if (smoke_phase == 1 && s.connected && session.submit(Action::start_rx)) ++smoke_phase;
-            else if (smoke_phase == 2 && s.rx_frame && session.submit(Action::start_tx)) ++smoke_phase;
-            else if (smoke_phase == 3 && s.rx_frame && s.tx_frame && session.submit(Action::stop_tx)) ++smoke_phase;
-            else if (smoke_phase == 4 && s.playback && !s.tx) {
-                std::printf("PASS U230 ImGui/GLFW mock frame, RX FFT, TX preview, settled playback\n");
-                closing = true;
-                ++smoke_phase;
+            else if (smoke_phase == 2 && rx_only) {
+                if (s.rx_frame && s.rx_count >= s.applied.sample_rate_hz && session.submit(Action::stop_rx))
+                    ++smoke_phase;
+            }
+            else if (smoke_phase == 3 && rx_only) {
+                if (!s.rx && !s.busy) {
+                    verified = s.rf_known && !s.applied.tx_enabled && s.rx_count > 0 && s.rx_gaps == 0;
+                    std::printf("%s U230 hardware GUI RX only rate=%u RX=%llu gaps=%llu muted=%d\n",
+                                verified ? "PASS" : "FAIL", s.applied.sample_rate_hz,
+                                ull(s.rx_count), ull(s.rx_gaps), s.rf_known && !s.applied.tx_enabled);
+                    closing = true;
+                    ++smoke_phase;
+                }
+            }
+            else if (smoke_phase == 2 && s.rx_frame && rf_lane >= 0) {
+                const auto peak = peak_near(s.rx_frame->fft[rf_lane], 960000, s.applied.sample_rate_hz, 1);
+                if (!peak) return 1;
+                quiet_peak = peak->dbfs;
+                ToneSettings tone;
+                tone.enabled = {rf_lane == 0, rf_lane == 1};
+                tone.hz = {960000, 960000};
+                tone.amplitude = {2048.f / 32767.f, 2048.f / 32767.f};
+                if (session.set_tones(tone) && session.submit(Action::start_tx)) ++smoke_phase;
+            }
+            else if (smoke_phase == 2 && s.rx_frame &&
+                     session.submit(hardware ? Action::start_tx_muted : Action::start_tx)) ++smoke_phase;
+            else if (smoke_phase == 3 && s.rx_frame && s.tx_frame && rf_lane >= 0) {
+                if (s.tx_count >= s.applied.sample_rate_hz / 4) {
+                    const auto& fft = s.rx_frame->fft[rf_lane];
+                    if (const auto peak = peak_near(fft, 960000, s.applied.sample_rate_hz, 1)) {
+                        const auto delta = peak->dbfs - quiet_peak;
+                        if (delta > on_delta) {
+                            on_delta = delta;
+                            on_snr = peak->dbfs - fft.noise_dbfs;
+                        }
+                    }
+                }
+                if (s.tx_count >= s.applied.sample_rate_hz && session.submit(Action::stop_tx)) ++smoke_phase;
+            }
+            else if (smoke_phase == 3 && s.rx_frame && s.tx_frame &&
+                     (!hardware || s.tx_count >= (restart_tx ? uint64_t(s.applied.sample_rate_hz) * 3 :
+                                                  s.applied.sample_rate_hz / 2)) &&
+                     session.submit(Action::stop_tx)) ++smoke_phase;
+            else if (smoke_phase == 4 && s.playback && !s.tx && !s.busy) {
+                verified = s.rf_known && !s.applied.tx_enabled && s.played_count == s.tx_count &&
+                           s.tx_count > 0 && s.rx_count > 0 && s.rx_gaps == 0;
+                if (hardware) {
+                    std::printf("%s U230 hardware GUI rate=%u RX=%llu TX=%llu played=%llu gaps=%llu muted=%d\n",
+                                verified ? "PASS" : "FAIL",
+                                s.applied.sample_rate_hz, ull(s.rx_count), ull(s.tx_count),
+                                ull(s.played_count), ull(s.rx_gaps), s.rf_known && !s.applied.tx_enabled);
+                    if (rf_lane >= 0) {
+                        rf_detected = on_delta >= 10 && on_snr >= 15;
+                        std::printf("%s U230 RF TX%d to RX%d at +960 kHz on/off=%.2f dB above_noise=%.2f dB\n",
+                                    rf_detected ? "PASS" : "FAIL", rf_lane + 1, rf_lane + 1, on_delta, on_snr);
+                    }
+                } else
+                    std::printf("PASS U230 GUI mock frame, RX FFT, TX preview, settled playback\n");
+                if (restart_tx && verified && ++completed_tx_runs == 1) {
+                    smoke_phase = 2;
+                } else {
+                    closing = true;
+                    ++smoke_phase;
+                }
             }
         }
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
+        desktop.new_frame();
         ImGui::NewFrame();
         const auto* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
         ImGui::Begin("U230", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-        ImGui::BeginDisabled(closing);
+        ImGui::BeginDisabled(closing || smoke || hardware);
         panel.toolbar(session, s);
         ImGui::BeginChild("Controls", ImVec2(338, 0), ImGuiChildFlags_Borders);
         panel.controls(session, s);
@@ -542,16 +669,8 @@ int main(int argc, char** argv)
         ImGui::EndDisabled();
         ImGui::End();
         ImGui::Render();
-        int width, height;
-        glfwGetFramebufferSize(window, &width, &height);
-        if (width && height) {
-            glViewport(0, 0, width, height);
-            glClearColor(0.06f, 0.09f, 0.13f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            glfwSwapBuffers(window);
-        }
+        if (!desktop.render()) return 1;
         // 30 Hz is enough for diagnostic plots; never poll/render at DMA rate.
-        glfwWaitEventsTimeout(0.025);
+        desktop.wait();
     }
 }

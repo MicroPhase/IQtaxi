@@ -14,10 +14,12 @@ option(ENABLE_E100 "Build E100 module" ON)
 option(ENABLE_E200 "Build E200 module" ON)
 option(ENABLE_WIN "Build Windows static libraries (MXE)" OFF)
 option(ENABLE_U230_PCIE "Build the U230 control backend using libant_pcie" ON)
+option(ENABLE_U230_GUI_DEMO "Build the native U230 2R2T diagnostic GUI" OFF)
 set(ANT_PCIE_WINDOWS_INCLUDE_DIR "" CACHE PATH "Directory containing the ANT PCIe Windows ABI header")
-option(ENABLE_U230_GUI_DEMO "Build the native U230 2R2T diagnostic GUI (Linux)" OFF)
-if(ENABLE_U230_GUI_DEMO AND (NOT ENABLE_U230_PCIE OR ENABLE_WIN OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-    message(FATAL_ERROR "ENABLE_U230_GUI_DEMO requires Linux and ENABLE_U230_PCIE")
+if(ENABLE_U230_GUI_DEMO AND (NOT ENABLE_U230_PCIE OR
+   (ENABLE_WIN AND (NOT WIN32 OR NOT ANT_PCIE_WINDOWS_INCLUDE_DIR)) OR
+   (NOT ENABLE_WIN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")))
+    message(FATAL_ERROR "U230 GUI requires ENABLE_U230_PCIE and Linux, or Windows with ENABLE_WIN and ANT_PCIE_WINDOWS_INCLUDE_DIR")
 endif()
 
 # Host application integrations are opt-in so the native GUI/API build does

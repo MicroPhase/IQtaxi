@@ -9,6 +9,7 @@
 #include <cmath>
 #include <exception>
 #include <condition_variable>
+#include <cstdio>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -83,6 +84,7 @@ struct Session::Impl {
     std::optional<Command> pending;
     bool reconfiguring = false;
     std::string worker_error;
+    bool worker_rx_failure = false;
     ToneSettings requested_tones;
     std::shared_ptr<Frame> latest_rx, latest_tx;
     // One producer for the settings, read only on a revision change by the RX worker.
@@ -90,6 +92,7 @@ struct Session::Impl {
     std::atomic<uint64_t> view_revision{0};
     State current, published; // current is controller-only
     std::atomic<bool> rx_active{false}, tx_active{false};
+    std::atomic<int> mock_rx_failure{0};
     std::atomic<uint64_t> received{0}, accepted{0}, gaps{0}, rx_waits{0}, tx_waits{0};
     Device::sptr device;
     U230DeviceCapabilities* caps = nullptr;
@@ -114,11 +117,14 @@ struct Session::Impl {
         return requested_tones;
     }
 
-    void fault(const char* worker, const std::exception& ex)
+    void fault(bool is_rx, const std::exception& ex)
     {
         {
             std::lock_guard<std::mutex> lock(mutex);
-            if (worker_error.empty()) worker_error = std::string(worker) + ": " + ex.what();
+            if (worker_error.empty()) {
+                worker_error = std::string(is_rx ? "RX: " : "TX: ") + ex.what();
+                worker_rx_failure = is_rx;
+            }
         }
         wake.notify_one();
     }
@@ -152,6 +158,7 @@ struct Session::Impl {
                 std::size_t n = 0;
                 bool restarted = false;
                 if (mock) {
+                    if (mock_rx_failure.load()) throw std::runtime_error("Injected RX failure");
                     std::this_thread::sleep_for(4ms);
                     n = rx_batch;
                     tick = next_tick;
@@ -217,7 +224,7 @@ struct Session::Impl {
                     next_display = now + 90ms;
                 }
             }
-        } catch (const std::exception& e) { fault("RX", e); }
+        } catch (const std::exception& e) { if (rx_active) fault(true, e); }
     }
 
     void transmit(uint32_t rate)
@@ -264,7 +271,7 @@ struct Session::Impl {
                     sent += n;
                 }
             }
-        } catch (const std::exception& e) { fault("TX", e); }
+        } catch (const std::exception& e) { fault(false, e); }
     }
 
     void rf_config(Rf config)
@@ -410,6 +417,41 @@ struct Session::Impl {
         current.connected = false;
     }
 
+    void handle_rx_failure()
+    {
+        const auto append = [&](const std::exception& e) {
+            if (current.error.find(e.what()) == std::string::npos) current.error += " | " + std::string(e.what());
+        };
+        bool tx_settled = true;
+        try { settle_tx(); }
+        catch (const std::exception& e) { tx_settled = false; append(e); }
+        try { stop_rx(); }
+        catch (const std::exception& e) { append(e); }
+
+        auto* recovery = device ? queryU230StreamRecovery(*device) : nullptr;
+        try {
+            need(tx_settled, "TX settlement failed during RX recovery");
+            if (mock) {
+                need(mock_rx_failure.exchange(0) != 2, "Simulated RX recovery failed");
+            } else {
+                need(recovery != nullptr, "U230 RX recovery unavailable");
+                recovery->prepareRxRestart();
+            }
+            mute();
+            current.notice = "RX is ready to restart";
+        } catch (const std::exception& e) {
+            append(e);
+            if (recovery && (!current.rf_known || current.applied.tx_enabled)) {
+                try { recovery->muteRfTx(); }
+                catch (const std::exception& mute_error) { append(mute_error); }
+            }
+            release_device();
+            current.rf_known = false;
+            current.notice = "Device disconnected after RX failure";
+        }
+        std::fprintf(stderr, "U230 GUI %s | %s\n", current.error.c_str(), current.notice.c_str());
+    }
+
     void connect(Rf request)
     {
         if (current.connected) return;
@@ -426,6 +468,9 @@ struct Session::Impl {
             need(bool(device), "U230 not found");
             caps = queryU230Capabilities(*device);
             need(caps != nullptr, "IQTAXI U230 RF capability missing");
+#ifdef _WIN32
+            if (auto* recovery = queryU230StreamRecovery(*device)) recovery->prepareRxRestart();
+#endif
             U230Ad9361Options options;
             options.sample_rate_hz = std::max(2083334u, request.sample_rate_hz);
             options.bandwidth_hz = request.rx_bandwidth_hz;
@@ -567,27 +612,36 @@ struct Session::Impl {
             std::optional<Command> command;
             std::shared_ptr<Frame> rf_frame, tx_frame;
             std::string fault_message;
+            bool rx_failure = false;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait_for(lock, 20ms, [&] { return closing || pending || !worker_error.empty(); });
                 if (closing) break;
                 fault_message = std::exchange(worker_error, {});
+                rx_failure = std::exchange(worker_rx_failure, false);
                 command = std::exchange(pending, {});
+                if (!fault_message.empty()) busy = true;
                 if (!command && fault_message.empty()) {
                     rf_frame = std::move(latest_rx);
                     tx_frame = std::move(latest_tx);
                 }
             }
-            if (!fault_message.empty()) {
+            const bool has_fault = !fault_message.empty();
+            if (has_fault) {
                 current.error = std::move(fault_message);
-                shutdown_streams(current.error);
+                current.notice.clear();
+                if (rx_failure) handle_rx_failure();
+                else shutdown_streams(current.error);
+                if (command && command->action == Action::disconnect) release_device();
             } else if (command) {
                 current.error.clear();
                 current.notice.clear();
                 try { execute(*command); }
                 catch (const std::exception& e) {
                     current.error = e.what();
-                    shutdown_streams(current.error);
+                    if (current.connected && (command->action == Action::start_rx || command->action == Action::stop_rx))
+                        handle_rx_failure();
+                    else shutdown_streams(current.error);
                     if (command->action == Action::connect) release_device();
                 }
             } else {
@@ -607,7 +661,7 @@ struct Session::Impl {
                 current.rx ? "Dual RX" : current.tx ? "Dual TX" : "Connected / idle" : "Disconnected";
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                if (command) busy = reconfiguring = false;
+                if (command || has_fault) busy = reconfiguring = false;
                 published = current;
             }
         }
@@ -637,6 +691,15 @@ bool Session::set_tones(const ToneSettings& tones)
     std::lock_guard<std::mutex> lock(self.mutex);
     if (self.busy || !valid_tones(tones, self.published.applied.sample_rate_hz)) return false;
     self.requested_tones = tones;
+    return true;
+}
+
+bool Session::inject_mock_rx_failure(bool recoverable)
+{
+    auto& self = *impl_;
+    std::lock_guard<std::mutex> lock(self.mutex);
+    if (!self.mock || self.busy || !self.published.rx) return false;
+    self.mock_rx_failure = recoverable ? 1 : 2;
     return true;
 }
 
