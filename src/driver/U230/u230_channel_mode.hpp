@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../include/sdr/api/U230Time.hpp"
 #include <cstdint>
 #include <chrono>
 #include <limits>
@@ -29,13 +30,19 @@ inline std::chrono::steady_clock::time_point checked_startup_deadline(
     using Clock=std::chrono::steady_clock;
     using Rep=Clock::duration::rep;
     if(!ticks || !rate)throw std::invalid_argument("U230 invalid TX scheduling interval");
-    const __uint128_t count=__uint128_t(ticks)*Clock::period::den/
-                            (__uint128_t(rate)*Clock::period::num);
-    const auto limit=std::numeric_limits<Rep>::max();
-    if(count>__uint128_t(limit) ||
-       __int128_t(anchor.time_since_epoch().count())+__int128_t(count)>limit)
+    constexpr auto limit = std::numeric_limits<Rep>::max();
+    constexpr auto period_num = uint64_t(Clock::period::num);
+    static_assert(period_num <= UINT64_MAX / UINT32_MAX, "steady clock divisor must fit uint64_t");
+    uint64_t count;
+    try {
+        count = sdr::api::u230ScaleTime(ticks, Clock::period::den, uint64_t(rate) * period_num);
+    } catch (const std::overflow_error&) {
         throw std::invalid_argument("U230 TX scheduling interval exceeds host clock horizon");
-    return Clock::time_point(Clock::duration(anchor.time_since_epoch().count()+Rep(count)));
+    }
+    const auto anchor_count = anchor.time_since_epoch().count();
+    if (count > uint64_t(limit) || anchor_count > limit - Rep(count))
+        throw std::invalid_argument("U230 TX scheduling interval exceeds host clock horizon");
+    return Clock::time_point(Clock::duration(anchor_count + Rep(count)));
 }
 inline void validate_peer_mode(uint32_t mask,uint32_t rate,bool active,uint32_t peer_mask,uint32_t peer_rate) {
     (void)channel_count(mask);

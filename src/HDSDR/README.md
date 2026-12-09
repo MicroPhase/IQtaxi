@@ -2,6 +2,31 @@
 
 Windows HDSDR 的 ExtIO 适配：一份 `ExtIO_ANTSDR.dll` 直接走 IQTAXI 原生驱动（`Device` / `rx_streamer`），不经过 UHD/Soapy。
 
+## U230 PCIe（Windows）
+
+U230 模式通过现有 ANT PCIe Windows 驱动接收 RX1，采样率提供 3.84、7.68、15.36 MS/s，默认 3.84 MS/s。TX 保持静音。经典 ExtIO 的 LO 参数是 32 位有符号整数，U230 模式的 LO 范围为 70 MHz 至约 2.147 GHz。
+
+本机 HDSDR 2.81 使用 32 位 DLL。使用 Visual Studio 的 Win32 目标构建：
+
+```powershell
+cmake -S . -B build-hdsdr-win32 -A Win32 -DENABLE_WIN=ON -DENABLE_HDSDR_IQTAXI=ON -DENABLE_U230_PCIE=ON -DANT_PCIE_WINDOWS_INCLUDE_DIR=D:/ant_pcie/driver/windows
+cmake --build build-hdsdr-win32 --config Release --target ExtIO_ANTSDR
+```
+
+把 `build-hdsdr-win32/src/HDSDR/Release/ExtIO_ANTSDR.dll` 放在 `HDSDR.exe` 同目录。在管理员终端进入该目录并启动：
+
+```powershell
+$env:IQTAXI_EXTIO_DEVICE = 'U230_PCIE'
+$env:IQTAXI_EXTIO_ADDR = '0'
+.\HDSDR.exe
+```
+
+`0` 是 PCIe 枚举索引。先关闭占用板卡的 IQTaxi GUI 或其他接收程序。HDSDR 标题栏应显示 `U230_PCIE` 和 `ExtIO_ANTSDR.dll@16bit`，按 F2 启停。下方保留原有网络设备的构建和使用说明。
+
+点 **SDR-Device [F8]** 打开 U230 插件控制窗口。可设置 RX 硬件 LO、RX1 增益、采样率和 AD9361 的 RX 模拟滤波带宽。这个带宽与 HDSDR 的解调带宽是两个独立设置。点 **Apply** 后面板显示硬件读回值。接收中的配置切换会短暂停流并重新启动 RX。
+
+## E 系列网络设备
+
 HDSDR 界面里没有设备下拉，型号和 IP 用环境变量指定。默认 **E206**、`192.168.1.10`。
 
 | `IQTAXI_EXTIO_DEVICE` | 采样率 | RX 增益（1 dB 步进） | 默认采样率 |
@@ -12,7 +37,7 @@ HDSDR 界面里没有设备下拉，型号和 IP 用环境变量指定。默认 
 
 E100 打开后会按固件 RF 范围区分 6G / 10G，写入 `%TEMP%\ExtIO_ANTSDR.log`。
 
-HDSDR 是 **32 位**程序，必须用 MXE 的 `i686-w64-mingw32.static` 交叉编译，不能用 `x86_64-w64-mingw32`。
+使用 MXE 时选择 32 位的 `i686-w64-mingw32.static` 目标，与 HDSDR 的进程位数一致。
 
 本机现有工具链在 `/home/kang/mxe`（`i686-w64-mingw32.static-gcc` / `i686-w64-mingw32.static-cmake` 已可用）。下面先写安装，已装好可跳到「构建」。
 

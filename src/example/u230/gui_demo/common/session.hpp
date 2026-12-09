@@ -41,6 +41,7 @@ public:
     // At most one command may be pending. This does not block on device I/O.
     bool submit(Action action, const Rf& rf = default_rf(), unsigned channel = 0);
     bool set_tones(const ToneSettings& tones);
+    bool inject_mock_rx_failure(bool recoverable);
     State state() const;
 private:
     struct Impl;

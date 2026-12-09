@@ -80,6 +80,15 @@ public:
 inline U230TxAttenuationControl* queryU230TxAttenuationControl(Device& device) noexcept {
     return dynamic_cast<U230TxAttenuationControl*>(&device);
 }
+class API_EXPORT U230StreamRecovery {
+public:
+    virtual ~U230StreamRecovery() = default;
+    virtual void prepareRxRestart() = 0;
+    virtual void muteRfTx() = 0;
+};
+inline U230StreamRecovery* queryU230StreamRecovery(Device& device) noexcept {
+    return dynamic_cast<U230StreamRecovery*>(&device);
+}
 class API_EXPORT U230GpsControl {
 public:
     virtual ~U230GpsControl() = default;

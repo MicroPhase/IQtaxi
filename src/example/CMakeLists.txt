@@ -7,6 +7,30 @@ function(add_iqtaxi_example target source)
 endfunction()
 
 if(ENABLE_WIN)
+    if(ENABLE_U230_GUI_DEMO)
+        add_subdirectory(u230/gui_demo)
+    endif()
+    if(WIN32 AND ENABLE_U230_PCIE AND ANT_PCIE_WINDOWS_INCLUDE_DIR)
+        add_iqtaxi_example(u230_ctrl_smoke u230/u230_ctrl_smoke.cpp)
+        add_executable(u230_windows_get_info
+            u230/u230_windows_get_info.cpp
+            ../driver/U230/u230_windows_control.cpp)
+        target_include_directories(u230_windows_get_info PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../driver "${ANT_PCIE_WINDOWS_INCLUDE_DIR}")
+        target_link_libraries(u230_windows_get_info PRIVATE cfgmgr32)
+        add_executable(u230_windows_rx_smoke
+            u230/u230_windows_rx_smoke.cpp
+            ../driver/U230/u230_windows_control.cpp)
+        target_include_directories(u230_windows_rx_smoke PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../driver "${ANT_PCIE_WINDOWS_INCLUDE_DIR}")
+        target_link_libraries(u230_windows_rx_smoke PRIVATE cfgmgr32 u230_windows_radio)
+        add_executable(u230_windows_duplex
+            u230/u230_windows_duplex.cpp
+            ../driver/U230/u230_windows_control.cpp)
+        target_include_directories(u230_windows_duplex PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../driver "${ANT_PCIE_WINDOWS_INCLUDE_DIR}")
+        target_link_libraries(u230_windows_duplex PRIVATE cfgmgr32 u230_windows_radio)
+    endif()
     add_iqtaxi_example(e200_iq_example e200/e200_iq_example.cpp)
     add_iqtaxi_example(e200_dual_rx_capture e200/e200_dual_rx_capture.cpp)
     add_iqtaxi_example(e200_record_iq_test e200/e200_record_iq_test.cpp)

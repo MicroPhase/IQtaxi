@@ -2,13 +2,27 @@
 
 #include <cstdint>
 #include <memory>
+#ifdef _WIN32
+#include <chrono>
+#endif
 
 namespace sdr { namespace driver { namespace u230 {
+
+#ifdef _WIN32
+struct WindowsIoctlTiming {
+    std::chrono::steady_clock::duration submit{}, wait{};
+    bool pending = false;
+};
+#endif
 
 // Private transport boundary. Calls preserve the driver's return value and errno.
 // Buffer sizes for setup are in bytes; transfer lengths and actual completions
 // are in DWORDs. A failed reap is not a terminal and does not hand back a slot.
-class __attribute__((visibility("hidden"))) PcieTransport {
+class
+#if !defined(_WIN32)
+    __attribute__((visibility("hidden")))
+#endif
+    PcieTransport {
 public:
     enum class Direction { Rx, Tx };
 
@@ -37,7 +51,11 @@ public:
     static uint32_t max_ring_slots() noexcept;
     int ring_setup(Direction direction, unsigned channel, unsigned slots, unsigned slot_bytes);
     uint8_t* ring_buffer(Direction direction, unsigned slot);
+#ifdef _WIN32
+    int ring_submit(Direction direction, unsigned slot, unsigned words, WindowsIoctlTiming* timing = nullptr);
+#else
     int ring_submit(Direction direction, unsigned slot, unsigned words);
+#endif
     int ring_reap(Direction direction, Completion& completion, unsigned timeout_ms);
     int ring_close(Direction direction);
     int rx_recovery_guard(bool acquire);
@@ -52,6 +70,9 @@ public:
 #endif
 
 private:
+#ifdef _WIN32
+    int settle(unsigned command, bool tx, unsigned generation, unsigned timeout, Settlement& result);
+#endif
     struct State;
     std::unique_ptr<State> _state;
 };

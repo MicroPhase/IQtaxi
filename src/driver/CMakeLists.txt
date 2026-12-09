@@ -13,6 +13,8 @@ else()
     file(GLOB_RECURSE TRANSPORT_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
     )
+    list(FILTER TRANSPORT_SOURCES EXCLUDE REGEX "/u230_windows_control\\.cpp$")
+    list(FILTER TRANSPORT_SOURCES EXCLUDE REGEX "/u230_pcie_transport_windows\\.cpp$")
     if(NOT ENABLE_U230_PCIE)
         list(FILTER TRANSPORT_SOURCES EXCLUDE REGEX "/U230/")
     endif()
@@ -44,6 +46,29 @@ set(M300_AD9361_SOURCES
     ${M300_NOOS_DIR}/m300_axi_dac_core.c
     ${M300_NOOS_DIR}/m300_ad9361_defaults.c
 )
+
+if(WIN32 AND ENABLE_WIN AND ENABLE_U230_PCIE)
+    add_library(u230_windows_radio STATIC
+        ${M300_AD9361_SOURCES}
+        ad9361/noos_platform.cpp
+        U230/u230_ad9361_defaults.c
+        U230/u230_ad9361_controller.cpp
+        U230/u230_noos_platform.cpp)
+    target_include_directories(u230_windows_radio
+        PUBLIC ${SDR_INCLUDE_DIR}/include ${M300_NOOS_COMMON_DIR}
+        PRIVATE ${M300_NOOS_DIR} ${M300_AD9361_DIR})
+    target_compile_features(u230_windows_radio PRIVATE c_std_17 cxx_std_17)
+    if(ANT_PCIE_WINDOWS_INCLUDE_DIR)
+        target_sources(sdr_driver PRIVATE
+            U230/u230_control_device.cpp U230/u230_device_impl.cpp U230/u230_device_capabilities.cpp U230/u230_discovery.cpp
+            U230/u230_rx_streamer.cpp U230/u230_tx_streamer.cpp
+            U230/u230_windows_control.cpp U230/u230_pcie_transport_windows.cpp)
+        target_include_directories(sdr_driver PRIVATE "${ANT_PCIE_WINDOWS_INCLUDE_DIR}")
+        target_compile_definitions(sdr_driver PRIVATE IQTAXI_HAS_U230_PCIE=1
+            IQTAXI_HAS_U230_CANCEL=1 IQTAXI_HAS_U230_RX_STOP=1 IQTAXI_HAS_U230_RX_RECOVERY=1 NOMINMAX)
+        target_link_libraries(sdr_driver PRIVATE u230_windows_radio cfgmgr32)
+    endif()
+endif()
 
 if(NOT ENABLE_WIN)
     target_sources(sdr_driver PRIVATE ${M300_AD9361_SOURCES})
@@ -130,7 +155,10 @@ if(NOT ENABLE_WIN)
     add_test(NAME ad9361_noos_context COMMAND ad9361_noos_context_test)
     set_tests_properties(ad9361_noos_context PROPERTIES
         ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
+endif()
 
+if(NOT ENABLE_WIN OR ENABLE_U230_PCIE)
+    find_package(Threads REQUIRED)
     add_executable(iqtaxi_clock_reference_test ../../tests/clock_reference_test.cpp)
     target_include_directories(iqtaxi_clock_reference_test PRIVATE ${SDR_INCLUDE_DIR})
     target_link_libraries(iqtaxi_clock_reference_test PRIVATE Threads::Threads)
@@ -158,7 +186,8 @@ if(NOT ENABLE_WIN)
     add_test(NAME u230_channel_mode COMMAND u230_channel_mode_test)
     add_executable(u230_tx_queued_pump_test ../../tests/u230_tx_queued_pump_test.cpp)
     target_include_directories(u230_tx_queued_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
-    target_compile_options(u230_tx_queued_pump_test PRIVATE -UNDEBUG)
+    target_compile_options(u230_tx_queued_pump_test PRIVATE
+        $<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>)
     add_test(NAME u230_tx_queued_pump COMMAND u230_tx_queued_pump_test)
     add_executable(u230_rx_queued_pump_test ../../tests/u230_rx_queued_pump_test.cpp)
     target_include_directories(u230_rx_queued_pump_test PRIVATE ${SDR_INCLUDE_DIR}/include)
@@ -177,7 +206,9 @@ if(NOT ENABLE_WIN)
     add_executable(u230_control_protocol_test ../../tests/u230_control_protocol_test.cpp)
     target_include_directories(u230_control_protocol_test PRIVATE ${SDR_INCLUDE_DIR})
     add_test(NAME u230_control_protocol COMMAND u230_control_protocol_test)
+endif()
 
+if(NOT ENABLE_WIN)
     add_executable(u230_device_factory_test ../../tests/u230_device_factory_test.cpp)
     target_link_libraries(u230_device_factory_test PRIVATE sdr_driver)
     target_compile_definitions(u230_device_factory_test PRIVATE
