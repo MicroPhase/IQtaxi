@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -83,6 +85,13 @@ void u230_rx_streamer::_start() { start(false); }
 
 void u230_rx_streamer::start_at(uint64_t tick) { start(false, tick); }
 
+void u230_rx_streamer::enable_realtime_rx()
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    require_idle();
+    _realtime = true;
+}
+
 void u230_rx_streamer::start_after_reconfigure() { start(true); }
 
 void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
@@ -98,7 +107,14 @@ void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
     options.sample_rate_hz = rate;
     options.timed_start = tick.has_value();
     options.start_tick = tick.value_or(0);
+    if (_realtime && tick) {
+        // Round one millisecond up: the first DMA delivers a complete subframe.
+        const unsigned divisor = 1000 * (1020 / channels());
+        options.packets_per_dma = (rate + divisor - 1) / divisor;
+    }
     _head = _size = _offset = 0;
+    _metrics = u230::latency_enabled();
+    _delivery = {};
     _gap = discontinuity;
     _armed = false;
     _awaiting_timed_start = options.timed_start;
@@ -153,6 +169,7 @@ void u230_rx_streamer::_stop()
     _worker.join();
     lock.lock();
     _busy = false;
+    _delivery.print("rx_reap_to_read_us");
     auto error = std::exchange(_error, nullptr);
     if (error) std::rethrow_exception(error);
 }
@@ -178,12 +195,19 @@ void u230_rx_streamer::enqueue(const uint8_t* data, size_t bytes)
         for (size_t index = 0; index < count; ++index) {
             auto& packet = _queue[tail];
             std::memcpy(packet.bytes.data(), data + (copied + index) * packet_size, packet_size);
+            packet.reaped_us = _metrics ? u230::rx_reap_us : 0;
             packet.gap = gap && index == 0;
             if (++tail == _queue.size()) tail = 0;
         }
         lock.lock();
         if (_stop_requested) break;
 
+        if (_awaiting_timed_start) {
+            const char* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+            if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full")))
+                std::fprintf(stderr,"U230_TIME rx_queue first=%llu queued=%zu generation=%llu\n",
+                    (unsigned long long)u230::iq_load_le(data+8,8),count,(unsigned long long)_generation);
+        }
         _size += count;
         _awaiting_timed_start = false;
         _gap = false;
@@ -219,6 +243,7 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
         flags = api::RX_FIFO_FLAG_DISCONTINUITY_BEFORE;
         return 0;
     }
+    const auto reaped_us = _queue[_head].reaped_us;
     const auto& first = _queue[_head].bytes;
     tick = u230::iq_load_le(first.data() + 8, 8) + _offset; // Validated by the DMA pump.
     if (rate) *rate = _rate;
@@ -280,6 +305,7 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
             _offset = 0;
         }
     }
+    if (reaped_us) _delivery.observe(u230::monotonic_us()-reaped_us);
     return produced;
 }
 

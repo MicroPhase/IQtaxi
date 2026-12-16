@@ -1,4 +1,6 @@
 #pragma once
+#include "u230_latency.hpp"
+
 #include "sdr/api/U230RxStream.hpp"
 #include "u230_iq_protocol.hpp"
 #include "u230_channel_mode.hpp"
@@ -73,11 +75,20 @@ api::U230RxStreamReport run_rx_queued_pump(
     api::U230RxStreamReport report;
     using clock = std::chrono::steady_clock;
     const unsigned channels = channel_count(options.channel_mask);
+    const bool metrics=latency_enabled();
+    SessionMetric depth_metric("rx_pending_slots"), gap_metric("rx_reap_gap_us");
+    int64_t last_reap=0;
     report.software_queue_high_water = pending;
     while (pending) {
         poll_stop();
         const auto completion = reap();
         if (open_ended && !stopping && completion.error == -EAGAIN) continue;
+        if (metrics) {
+            rx_reap_us=monotonic_us();
+            if (last_reap) gap_metric.observe(rx_reap_us-last_reap);
+            last_reap=rx_reap_us;
+            depth_metric.observe(pending);
+        }
         const auto expected = requests[tail++ % depth];
         --pending;
         const bool unused = stopping && completion.error == -ECANCELED && !completion.bytes;

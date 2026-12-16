@@ -99,7 +99,7 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
             const auto* packet = buffers.at(slot).data();
             if (bytes == 16) {
                 assert(slot == 2 && exhausted && submitted == produced);
-                assert(driver::u230::iq_load_le(packet, 8) == (0x55e4000000000010ULL | (uint64_t(submitted) << 32)));
+                assert(driver::u230::iq_load_le(packet, 8) == (0x55e4000000000010ULL | (uint64_t(uint16_t(submitted)) << 32)));
                 assert(driver::u230::iq_load_le(packet + 8, 8) == 0);
                 ++markers;
             } else {
@@ -107,8 +107,8 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
                 lengths.push_back(bytes / packet_size);
                 for (unsigned offset = 0; offset < bytes; offset += packet_size) {
                     const auto header = driver::u230::decode_iq_header(packet + offset, packet_size, true);
-                    assert(header.seq == submitted && header.timestamp == 1000 + submitted * 510);
-                    assert(packet[offset + 16] == submitted + 1);
+                    assert(header.seq == uint16_t(submitted) && header.timestamp == 1000ULL + submitted * 510ULL);
+                    assert(packet[offset + 16] == uint8_t(submitted + 1));
                     ++submitted;
                 }
             }
@@ -139,7 +139,7 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
 
 int main() {
  for (bool buffered : {false, true}) {
-     for (unsigned total : {0u, 5u, 8u, 13u, 16u})
+     for (unsigned total : {0u, 5u, 8u, 13u, 16u, 65539u})
          ordered_source_drains_complete_packets(total, buffered);
  }
  buffered_tx_submits_before_launch();

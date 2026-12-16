@@ -1,4 +1,6 @@
 #pragma once
+#include "u230_latency.hpp"
+
 #include "sdr/api/U230TxStream.hpp"
 #include "u230_iq_protocol.hpp"
 #include "u230_channel_mode.hpp"
@@ -139,6 +141,11 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
     std::array<bool,16> owned{};
     unsigned read=0, write=0, pending=0;
     uint64_t accepted=0;
+    const bool metrics=latency_enabled();
+    SessionMetric depth_metric("tx_pending_slots"), wait_metric("tx_submit_to_reap_us"),
+        margin_metric("tx_est_submit_margin_us"), reap_metric("tx_est_reap_margin_us");
+    std::array<int64_t,16> submitted_us{}, target_us{};
+    const auto launch_us=std::chrono::duration_cast<std::chrono::microseconds>(launch.time_since_epoch()).count();
     const auto next_progress_deadline=[&] {
         const auto now=clock::now();
         return (completion_buffer ? std::max(now,launch) : now)+std::chrono::seconds(5);
@@ -158,6 +165,14 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
     };
     const auto post=[&](unsigned slot,unsigned bytes) {
         submit(slot,bytes);
+        if (metrics && bytes>=4096) {
+            submitted_us[slot]=monotonic_us();
+            // Estimate from the existing START snapshot. Reaping may lag physical
+            // completion. Never use these estimates for scheduling or admission.
+            target_us[slot]=launch_us+int64_t(accepted*step*1000000ULL/options.sample_rate_hz);
+            margin_metric.observe(target_us[slot]-submitted_us[slot]);
+            depth_metric.observe(pending+1);
+        }
         queue[write]=Request{slot,bytes};
         write=(write+1)%queue.size();
         ++pending;
@@ -175,6 +190,11 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
         report.max_dma_wait_ns=std::max(report.max_dma_wait_ns,uint64_t(
             std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-begin).count()));
         ++report.dma_count;
+        if (metrics && req.bytes>=4096) {
+            const auto now=monotonic_us();
+            wait_metric.observe(now-submitted_us[req.slot]);
+            reap_metric.observe(target_us[req.slot]-now);
+        }
         owned[req.slot]=false;
         read=(read+1)%queue.size();
         --pending;

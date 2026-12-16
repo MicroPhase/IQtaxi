@@ -131,6 +131,21 @@ static void check_session_metadata()
 
 int main()
 try {
+    // A synchronous consumer must be able to see its first subframe before
+    // the next one ends, including rounding up to complete DMA blocks.
+    u230_rx_streamer live([](const auto& options, const auto& stop, const auto&, const auto& ready) {
+        check(options.timed_start && options.start_tick == 384000, "lost scheduled RX tick");
+        const auto block = options.packets_per_dma * 1020;
+        check(block >= 3840, "RX splits a subframe into multiple DMA submissions");
+        check(block && ((3840 + block - 1) / block) * block < 7680,
+              "first RX subframe held for at least two milliseconds");
+        ready({1,true});
+        while (!stop()) std::this_thread::sleep_for(1ms);
+    }, [] { return 3840000u; }, true, 16);
+    live.set_rx_enable_chan(1);
+    live.enable_realtime_rx();
+    live.start_at(384000);
+    live._stop();
     check_dual_cf32();
     check_session_metadata();
     constexpr uint64_t first = 0x1fffffffcULL;

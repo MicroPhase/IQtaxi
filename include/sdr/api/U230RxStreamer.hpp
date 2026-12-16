@@ -38,6 +38,13 @@ inline U230RxStreamer* queryU230RxStreamer(rx_streamer& stream) noexcept
 }
 
 // Separate optional interface so the RX metadata ABI is unchanged.
+class API_EXPORT U230RealtimeRx {
+public:
+    virtual ~U230RealtimeRx() = default;
+    // Opt in before START. Timed RX uses short batches subject to STOP capacity.
+    virtual void enable_realtime_rx() = 0;
+};
+
 class API_EXPORT U230RxTimedStart {
 public:
     virtual ~U230RxTimedStart() = default;

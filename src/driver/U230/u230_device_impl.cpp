@@ -62,7 +62,7 @@ api::tx_streamer::sptr u230_device_impl::get_tx_stream()
         [control = _control](const auto& options, const auto& source) {
             return control->transmitTxUntilDrained(options, std::chrono::milliseconds(1000), source);
         },
-        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2, 4096, 2048, _stream_lifecycle);
+        [control = _control] { return control->getStreamSampleRate(); }, caps.paired_mask2, 4096, 64, _stream_lifecycle);
     _tx_stream = stream;
     return stream;
 #else

@@ -179,6 +179,8 @@ public:
     // stopped, drained and flushed. Selection defaults to Disabled after reset.
     U230TimeSnapshot getTimeSnapshot();
     U230TimeSnapshot getTimeSnapshotWithRate(bool& rate_valid);
+    // Configured AD9361 rate, without a full RF register read on the TX deadline.
+    uint32_t getStreamSampleRate();
     uint64_t getTimeNow();
     uint64_t getTimeLastPps(); // throws until selected source has an event
     void setTimeNow(uint64_t tick);

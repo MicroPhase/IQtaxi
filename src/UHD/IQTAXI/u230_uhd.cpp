@@ -20,6 +20,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -214,6 +217,9 @@ public:
         if (!_metadata) throw uhd::runtime_error("U230 UHD requires an IQTAXI RX streamer with metadata");
         _native->set_rx_enable_chan(mask);
         _native->set_sample_format(format);
+        auto* realtime = dynamic_cast<api::U230RealtimeRx*>(_native.get());
+        if (!realtime) throw uhd::runtime_error("U230 requires IQTAXI realtime RX");
+        realtime->enable_realtime_rx();
     }
 
     ~U230Rx() override
@@ -286,6 +292,14 @@ public:
             if (metadata.timebase.rate_valid) {
                 md.time_spec = device_time(metadata.first_tick, metadata.sample_rate_hz);
                 md.has_time_spec = true;
+                if (_trace_first.load() && _trace_first.exchange(false)) {
+                    const auto current = _session->caps->getTimeContext();
+                    std::fprintf(stderr,"U230_TIME uhd_rx first=%llu now=%llu epoch=%u rate=%u ns=%lld\n",
+                        (unsigned long long)device_ticks(md.time_spec,metadata.sample_rate_hz),
+                        (unsigned long long)current.snapshot.tick,current.snapshot.epoch,current.sample_rate_hz,
+                        (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
+                }
             }
         }
         if (flags & api::RX_FIFO_FLAG_DISCONTINUITY_BEFORE)
@@ -350,6 +364,9 @@ private:
             throw uhd::value_error(e.what());
         }
         _session->rx_mask = _mask;
+        const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+        // A full time CSR snapshot itself costs part of the first TX budget.
+        _trace_first = trace && std::strcmp(trace,"full")==0;
         _active = true;
     }
 
@@ -360,6 +377,7 @@ private:
     uint8_t _mask;
     unsigned _pending_channels = 0;
     std::optional<TimedStart> _pending_start;
+    std::atomic<bool> _trace_first{false};
     std::atomic<bool> _active{false};
 };
 
@@ -367,10 +385,12 @@ class U230Tx final : public uhd::tx_streamer {
 public:
     U230Tx(std::shared_ptr<Session> session, uint8_t mask, uint32_t format)
         : _session(std::move(session)), _native(_session->device->get_tx_stream()),
-          _control(api::queryU230TxStreamer(*_native)), _mask(mask), _format(format)
+          _control(api::queryU230TxStreamer(*_native)),
+          _realtime(dynamic_cast<api::U230RealtimeTx*>(_native.get())), _mask(mask), _format(format)
     {
-        if (!_control) throw uhd::runtime_error("U230 UHD requires a matching IQTAXI TX streamer");
+        if (!_control || !_realtime) throw uhd::runtime_error("U230 UHD requires a matching IQTAXI TX streamer");
         _control->set_channel_mask(mask);
+        _realtime->enable_realtime_tx();
     }
 
     ~U230Tx() override
@@ -389,23 +409,48 @@ public:
         double timeout) override
     {
         const auto wait = std::chrono::microseconds(timeout_us(timeout));
-        if (md.has_time_spec || md.start_of_burst || md.eov_positions_size || (md.end_of_burst && count))
-            throw uhd::value_error("U230 UHD TX supports continuous streaming, not timed or finite bursts");
+        if (md.eov_positions_size)
+            throw uhd::value_error("U230 UHD TX does not support end-of-vector metadata");
         if (!count) {
             if (md.end_of_burst) stop();
             return 0;
         }
         if (buffs.size() != get_num_channels()) throw uhd::value_error("U230 TX buffer count mismatch");
-        const auto mtu = get_max_num_samps();
-        if (count < mtu) throw uhd::value_error("U230 UHD TX requires one or more complete IQ packets");
         const void* buffers[2]{};
         for (size_t i = 0; i < buffs.size(); ++i) {
             if (!buffs[i]) throw uhd::value_error("U230 null TX buffer");
             buffers[i] = buffs[i];
         }
-        if (!_active) start();
-        const auto accepted = _control->send_for({buffers, buffs.size()}, count - count % mtu, _format, wait);
+        uint64_t timestamp = 0;
+        if (md.has_time_spec && _active) {
+            timestamp = device_ticks(md.time_spec, _realtime->timed_sample_rate_hz());
+        } else if (md.has_time_spec) {
+            const auto context = _session->caps->getTimeContext();
+            if (!context.rate_valid || !context.sample_rate_hz)
+                throw uhd::runtime_error("U230 TX timestamp requires an initialized sample clock");
+            timestamp = device_ticks(md.time_spec, context.sample_rate_hz);
+            const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+            if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full")))
+                std::fprintf(stderr,"U230_TIME uhd_tx target=%llu now=%llu epoch=%u rate=%u ns=%lld\n",
+                    (unsigned long long)timestamp,(unsigned long long)context.snapshot.tick,
+                    context.snapshot.epoch,context.sample_rate_hz,
+                    (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+        if (!_active) {
+            if (md.has_time_spec) _control->set_start_tick(timestamp);
+            start();
+        }
+        api::tx_packet_metadata metadata;
+        metadata.flags_valid = true;
+        metadata.has_time = md.has_time_spec;
+        metadata.start_of_burst = md.start_of_burst;
+        metadata.end_of_burst = md.end_of_burst;
+        metadata.timestamp = timestamp;
+        const auto accepted = _control->send_for_with_metadata(
+            {buffers, buffs.size()}, count, _format, metadata, wait);
         _accepted += accepted;
+        if (md.end_of_burst && accepted == count) stop();
         return accepted;
     }
 
@@ -435,16 +480,24 @@ private:
         std::lock_guard<std::mutex> lock(_session->lifecycle);
         _active = false;
         _session->tx_mask = 0;
-        const auto expected = _accepted;
+        const auto mtu = get_max_num_samps();
+        const auto expected = _accepted ? ((_accepted + mtu - 1) / mtu) * mtu : 0;
         _accepted = 0;
         _native->set_stream_tx_stop();
         if (_control->total_played_samples() != expected)
             throw uhd::runtime_error("U230 TX playback differs from accepted samples");
+        const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+        if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full"))) {
+            const auto r = _control->playback_report();
+            std::fprintf(stderr,"U230_TIME tx_verified first=%llu last=%llu played=%llu\n",
+                (unsigned long long)r.first_tick,(unsigned long long)r.last_tick,(unsigned long long)r.samples_per_channel);
+        }
     }
 
     std::shared_ptr<Session> _session;
     api::tx_streamer::sptr _native;
     api::U230TxStreamer* _control;
+    api::U230RealtimeTx* _realtime;
     uint8_t _mask;
     uint32_t _format;
     bool _active = false;
@@ -737,7 +790,10 @@ private:
                     range.start(), range.stop(), range.step());
                 return s->rx_gain->setRxGain(channel, requested);
             }
-            if (!s->rf && value != -89.75) throw uhd::value_error("U230 muted TX keeps maximum attenuation");
+            if (!s->rf) {
+                if (!std::isfinite(value)) throw uhd::value_error("U230 muted TX gain must be finite");
+                return -89.75;
+            }
             const auto mdB = uint32_t(-quantize(value, -89.75, 0, 0.25) * 1000);
             const auto applied = s->tx_attenuation->setTxAttenuation(channel, mdB);
             return -double(applied) / 1000.0;

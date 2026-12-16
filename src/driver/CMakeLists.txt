@@ -223,6 +223,8 @@ if(NOT ENABLE_WIN)
         ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:sdr_driver>:$<TARGET_FILE_DIR:sdr_core>:$ENV{LD_LIBRARY_PATH}")
 
     if(ENABLE_U230_PCIE)
+        add_executable(u230_reactive_duplex_hw EXCLUDE_FROM_ALL ../../tests/u230_reactive_duplex_hw.cpp)
+        target_link_libraries(u230_reactive_duplex_hw PRIVATE sdr_driver Threads::Threads)
         add_executable(u230_device_capabilities_test ../../tests/u230_device_capabilities_test.cpp)
         if(U230_ANT_PCIE_HAS_RX_STOP AND U230_ANT_PCIE_HAS_CANCEL)
             target_compile_definitions(u230_device_capabilities_test PRIVATE IQTAXI_TEST_U230_RX_STOP)
