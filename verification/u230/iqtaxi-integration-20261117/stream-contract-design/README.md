@@ -2,7 +2,7 @@
 
 日期2026-11-17。**这是设计检查点，不是新功能实现/验收。** 当前Task3安全门及插件暂停状态未变。没有新增RTL、API或驱动代码，没有访问板卡/配置RF/安装库/重建或下载bit，没有提交。现有脏改动完整保留。
 
-- [架构设计](../../../../docs/superpowers/specs/2026-11-17-u230-stream-stop-burst-sync-design.md)
+- [架构设计](https://github.com/MicroPhase/IQtaxi/blob/605a7bbae6ca8407ffd9cb1ef6b8453f441a49b2/docs/superpowers/specs/2026-11-17-u230-stream-stop-burst-sync-design.md)
 - [工作树/保护产物基线](before.json)：两仓库868个源码/文档文件及261个旧证据/候选bit/已安装module/既有仿真产物的SHA；git diff与status独立归档。
 - [既有仿真输出重定向说明](simulation-adaptation.json)、[实际运行副本](run-existing-sim.sh)：只固定原root并改输出目录，原脚本/测试/RTL未修改。未覆盖旧build/sim。
 - [仿真结果](sim-results.json)：定时RX四复位相位，另mailbox、time_control、RX-only time_control、DMA lifecycle/drain各一次，共9次成功；原始日志位于本目录。

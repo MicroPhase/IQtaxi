@@ -1,8 +1,11 @@
 # iq_taxi
 
-## U230 PCIe 支持状态（2026-11-20）
+## U230 PCIe 支持状态（2026-12-16）
 
-统一 `Device` 工厂和 SoapySDR 已支持 U230 连续接收。GNU Radio 和 Gqrx 可经 `gr-osmosdr` 调用该接收入口。构建、设备字符串及使用范围见 [U230 SoapySDR 接收](docs/U230_SOAPYSDR.md)。专用控制和硬件验收进度见 [U230 状态入口](docs/U230_STATUS.md)。
+当前开发分支为 `codex/u230-windows`，功能检查点 `605a7bb`，包含 Linux 和 Windows 支持。
+Linux 定时连续双工、UHD 和基础 srsRAN LTE 通信已通过指定范围的实测。
+[文档索引](docs/README.md) · [当前状态](docs/U230_STATUS.md) · [LTE 检查点](docs/U230_LTE_20261216.md)。
+默认分支 `master` 尚未合入本检查点。
 
 ## 默认编译（Linux 原生驱动和 GUI）
 

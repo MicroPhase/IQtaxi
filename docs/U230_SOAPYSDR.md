@@ -9,7 +9,7 @@ GNU Radio Companion 日常使用 [IQTAXI 原生收发块和示例](U230_GNURADIO
 在 IQTAXI 源码根目录执行。`pcie_driver` 指向与运行中内核驱动匹配的 libant_pcie 构建目录。
 
 ```bash
-pcie_driver=/home/wcc/wcc_demo/pcie/pcie/ant_pcie/driver
+pcie_driver=/path/to/ant_pcie/driver
 build_dir="$PWD/build/u230-app-rx"
 cmake -S . -B "$build_dir" -DENABLE_SOAPYSDR_IQTAXI=ON \
   -DANT_PCIE_INCLUDE_DIR="$pcie_driver" -DANT_PCIE_LIBRARY="$pcie_driver/libant_pcie.so"
@@ -25,11 +25,10 @@ SoapySDRUtil --probe='driver=U230_PCIE,device=U230,addr=0'
 
 该环境用于启动 Gqrx 或显式选择 `gr-osmosdr` 的兼容流图。单独的插件目录避免重复注册机器上已安装的 UDP/M300 插件。`--find` 只核对设备身份，`--probe` 会独占打开设备并初始化 RF。默认接收速率 4 MS/s、带宽 3 MHz，DAC 保持零源。
 
-## `2052203c` 实测组合
+## 驱动与流能力
 
-- FPGA `2052203c`，Linux `6.8.0-149-generic`，模块 `v3pcie` srcversion `D79C47961059634FF56A49B`，`sg_chunk_dw=1024`，以及当时同源的 `libv3pcie`（历史组合）。
-- `--find` 和 `--probe` 可成功时，流启动仍有单独的 RX STOP ABI 检查。若看到 `query U230 RX STOP ABI: Invalid argument`，用 `cat /sys/module/ant_pcie/srcversion`（旧版归档中是 `v3pcie`） 核对正在运行的模块。本机已安装的 `F3A3A7D43F61B058C5FE94F` 复现了该错误。
-- GNU Radio 使用 `osmosdr.source` 的设备参数 `numchan=1 soapy=0,driver=U230_PCIE,device=U230,addr=0`，实测 4 MS/s、100 MHz。Gqrx 使用同一设备参数，实测接收、运行中改频至 101 MHz 和 WFM 解调录音。用当前 shell 中的库与插件路径启动相应应用。
+发现成功后还需匹配 RX STOP ABI、驱动和用户库。如果探测通过但无法起流，
+先核对模块版本、运行库搜索路径、设备租约以及实际 FPGA 能力。
 
 当前构建只使用 `ant_pcie`。如需重载已安装的新模块，先退出使用 U230 的程序并确认 `sudo fuser /dev/ant_pcie` 无输出。不要同时加载新旧模块。
 
@@ -66,7 +65,7 @@ Soapy TX 支持 CS16 和 CF32。应用可以任意分段写入，插件按每通
 
 TX 写入留有不足一包的已接收样本时，改变任一方向的 LO、带宽或共享采样率会抛出状态错误，保留残包与原配置。同值请求可以返回成功。这个保护也覆盖原本可以保持 DMA 运行的小幅 LO 调整。应用补齐当前 IQ 包后可重试。
 
-实板以 `tx_mode=muted` 写入每通道 170/510 个样本，三种改参被拒绝且读回值保持原配置。补齐后采样率从 4 MS/s 切到 7.68 MS/s，最终 FPGA 累计播放每通道 1020 个样本。[回归脚本](../tests/u230_soapy_tx_retune_hw.py) · [实板记录](/home/wcc/wcc_demo/pcie_checkpoints/u230-2052203c-iqtaxi-20261123/uhd-timed-rx-JvyICL/soapy-green.log)
+实板以 `tx_mode=muted` 写入每通道 170/510 个样本，三种改参被拒绝且读回值保持原配置。补齐后采样率从 4 MS/s 切到 7.68 MS/s，最终 FPGA 累计播放每通道 1020 个样本。[回归脚本](../tests/u230_soapy_tx_retune_hw.py)
 
 同一个 `SoapySDR::Device` 可同时建立 RX 和 TX，使用同一组物理通道和采样率。双方各用一个设备对象时，第二次打开会遇到独占租约。`U230_PCIE` 在匹配 bit 和 DMA ABI 时才开放 TX。
 
