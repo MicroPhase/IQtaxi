@@ -162,7 +162,12 @@ struct Session {
         api::U230Ad9361Options options;
         options.sample_rate_hz = quantize(args.cast<double>("master_clock_rate", 4000000),
             min_rate, max_rate, 1);
-        options.bandwidth_hz = 3000000;
+        options.bandwidth_hz = quantize(args.cast<double>("u230_bandwidth_hz", 3000000),
+            min_bandwidth, max_bandwidth, 1);
+        // Only on a new, exclusive open. IQTAXI owns DMA settlement and
+        // rejects active streams; never restart a failed live session here.
+        if (auto* recovery = api::queryU230StreamRecovery(*device))
+            recovery->prepareRxRestart();
         caps->initializeRf(options);
     }
 
@@ -427,7 +432,7 @@ public:
         } else if (md.has_time_spec) {
             const auto context = _session->caps->getTimeContext();
             if (!context.rate_valid || !context.sample_rate_hz)
-                throw uhd::runtime_error("U230 TX timestamp requires an initialized sample clock");
+                throw uhd::value_error("U230 TX timestamp requires an initialized sample clock");
             timestamp = device_ticks(md.time_spec, context.sample_rate_hz);
             const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
             if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full")))
@@ -573,13 +578,12 @@ public:
             });
         for (const auto direction : {"rx", "tx"}) add_direction(board, direction);
 
-        // Apply maximum TX attenuation and never start playback during open.
-        if (_session->rf) {
-            auto config = _session->caps->getRfConfiguration();
-            config.tx_enabled = true;
-            config.tx_attenuation_mdB.fill(89750);
-            _session->caps->configureRf(config);
-        }
+        // IQTAXI selects manual RX gain in configureRf, not initializeRf.
+        // A muted receiver may set gain before its first rate or LO change.
+        auto config = _session->caps->getRfConfiguration();
+        config.tx_enabled = _session->rf;
+        config.tx_attenuation_mdB.fill(89750);
+        _session->caps->configureRf(config);
     }
 
     uhd::rx_streamer::sptr get_rx_stream(const uhd::stream_args_t& args) override
@@ -668,8 +672,15 @@ private:
         _tree->create<double>(path).set_publisher([s = _session] { return s->device->getSampleRate(); })
             .set_coercer([s = _session](double value) {
                 std::lock_guard<std::mutex> lock(s->lifecycle);
-                s->device->setSampleRate(quantize(value, min_rate, max_rate, 1));
-                return s->device->getSampleRate();
+                const auto requested = quantize(value, min_rate, max_rate, 1);
+                auto config = s->caps->getRfConfiguration();
+                if (config.sample_rate_hz == requested) return requested;
+                config.sample_rate_hz = requested;
+                const auto applied = s->caps->configureRf(config);
+                if (std::getenv("IQTAXI_U230_TIME_TRACE"))
+                    std::fprintf(stderr, "U230_RF_RATE rate=%u rx_bw=%u tx_bw=%u\n",
+                        applied.sample_rate_hz, applied.rx_bandwidth_hz, applied.tx_bandwidth_hz);
+                return static_cast<double>(applied.sample_rate_hz);
             });
     }
 
@@ -685,12 +696,15 @@ private:
             return tx ? s->tx_spec : s->rx_spec;
         }).set_coercer([s, tx, defaults](const subdev_spec_t& value) {
                 std::lock_guard<std::mutex> lock(s->lifecycle);
-                if (tx ? s->tx_owned : s->rx_owned)
-                    throw uhd::value_error("U230 subdevice selection requires closing the streamer");
                 const auto spec = value.empty() ? defaults : value;
                 std::vector<size_t> logical;
                 for (size_t i = 0; i < spec.size(); ++i) logical.push_back(i);
                 channel_mask(logical, spec, s->channels);
+                // Only a different mapping invalidates an open streamer's mask.
+                const auto& current = tx ? s->tx_spec : s->rx_spec;
+                if (spec == current) return spec;
+                if (tx ? s->tx_owned : s->rx_owned)
+                    throw uhd::value_error("U230 subdevice selection requires closing the streamer");
                 (tx ? s->tx_spec : s->rx_spec) = spec;
                 return spec;
             });
@@ -724,9 +738,11 @@ private:
             rate_property(dsp / "rate/value");
             _tree->create<meta_range_t>(dsp / "freq/range").set(meta_range_t(0.0, 0.0));
             _tree->create<double>(dsp / "freq/value").set(0).set_coercer([](double offset) {
-                // AUTO tuning may try to correct up to one LO quantization step.
-                if (!std::isfinite(offset) || std::abs(offset) > 2.0)
-                    throw uhd::value_error("U230 does not support DSP frequency offsets");
+                // UHD AUTO writes the difference between LO readback and
+                // target here. Report zero DSP and preserve the real RF LO.
+                if (!std::isfinite(offset) || std::abs(offset) > api::u230_max_lo_residual_hz)
+                    throw uhd::value_error("U230 does not support DSP frequency offsets: requested "
+                        + std::to_string(offset) + " Hz");
                 return 0.0;
             });
             const auto fe = board / "dboards" / "A" / (direction + "_frontends") / (channel ? "B" : "A");
@@ -750,15 +766,15 @@ private:
         _tree->create<meta_range_t>(fe / "freq/range").set(meta_range_t(band.minimum, band.maximum, band.step));
         _tree->create<double>(fe / "freq/value").set_publisher([s, tx, channel] {
             return tx ? s->device->get_tx_freq(channel) : s->device->get_rx_freq(channel);
-        }).set_coercer([s, tx, channel, band](double value) {
+        }).set_coercer([s, tx, band](double value) {
             std::lock_guard<std::mutex> lock(s->lifecycle);
             const auto hz = quantize(value, band.minimum, band.maximum, band.step);
-            if (tx) {
-                s->device->set_tx_freq(hz, channel);
-                return s->device->get_tx_freq(channel);
-            }
-            s->device->set_rx_freq(hz, channel);
-            return s->device->get_rx_freq(channel);
+            auto config = s->caps->getRfConfiguration();
+            auto& lo = tx ? config.tx_lo_hz : config.rx_lo_hz;
+            if (lo == hz) return hz;
+            lo = hz;
+            const auto applied = s->caps->configureRf(config);
+            return static_cast<double>(tx ? applied.tx_lo_hz : applied.rx_lo_hz);
         });
         _tree->create<meta_range_t>(fe / "bandwidth/range").set(meta_range_t(min_bandwidth, max_bandwidth, 1));
         _tree->create<double>(fe / "bandwidth/value").set_publisher([s, tx] {
@@ -768,9 +784,11 @@ private:
             std::lock_guard<std::mutex> lock(s->lifecycle);
             auto config = s->caps->getRfConfiguration();
             auto& bw = tx ? config.tx_bandwidth_hz : config.rx_bandwidth_hz;
-            bw = quantize(value, min_bandwidth, max_bandwidth, 1);
+            const auto requested = quantize(value, min_bandwidth, max_bandwidth, 1);
+            if (bw == requested) return requested;
+            bw = requested;
             const auto applied = s->caps->configureRf(config);
-            return tx ? applied.tx_bandwidth_hz : applied.rx_bandwidth_hz;
+            return static_cast<double>(tx ? applied.tx_bandwidth_hz : applied.rx_bandwidth_hz);
         });
         const auto gain = fe / "gains/RF";
         _tree->create<meta_range_t>(gain / "range").set_publisher([s, tx, channel] {
@@ -784,10 +802,13 @@ private:
             std::lock_guard<std::mutex> lock(s->lifecycle);
             if (!tx) {
                 if (!std::isfinite(value)) throw uhd::value_error("U230 RX gain must be finite");
-                const auto range = rx_gain_range(s->device->get_rx_freq(channel));
+                const auto current = s->caps->getRfConfiguration();
+                const auto range = rx_gain_range(current.rx_lo_hz);
                 // A named gain slider may still use the previous band's range.
                 const auto requested = quantize(std::clamp(value, range.start(), range.stop()),
                     range.start(), range.stop(), range.step());
+                if (current.rx_gain_db[channel] == static_cast<int32_t>(requested))
+                    return requested;
                 return s->rx_gain->setRxGain(channel, requested);
             }
             if (!s->rf) {

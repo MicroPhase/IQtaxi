@@ -2,6 +2,13 @@
 #include <array>
 #include <cstdint>
 namespace sdr { namespace api {
+// Maximum difference between a requested center and the internal RFPLL
+// readback. At <=80.008 MHz reference and VCO divider >=2 the fractional
+// rounding error is <=80.008e6/(2*8388593*2) Hz (<2.39). Truncating to the
+// even-Hz readback grid can place it 4 Hz below the programmed even LO.
+// Rounding the original request to that grid contributes at most 1 Hz.
+constexpr double u230_max_lo_residual_hz = 5.0;
+
 // Requested/applied RF configuration; rate and each direction's LO/bandwidth
 // are shared by both physical channels. Signed RX dB, TX milli-dB.
 struct U230RfConfiguration {

@@ -1,5 +1,8 @@
 #include "u230_rx_streamer.hpp"
 #include "u230_iq_protocol.hpp"
+#include "u230_realtime_batch.hpp"
+#include "u230_rx_batch.hpp"
+#include "u230_worker.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -57,6 +60,7 @@ void u230_rx_streamer::set_rx_enable_chan(uint8_t mask) const
     if (mask < 1 || mask > 3 || (mask == 2 && !_mask2))
         throw std::invalid_argument("unsupported U230 RX channel mask");
     std::lock_guard<std::mutex> lock(_mutex);
+    if (_active && !_error && _mask == mask) return;
     require_idle();
     _mask = mask;
 }
@@ -65,6 +69,7 @@ void u230_rx_streamer::set_sample_format(uint32_t format)
 {
     validate_format(format);
     std::lock_guard<std::mutex> lock(_mutex);
+    if (_active && !_error && _format == format) return;
     require_idle();
     _format = format;
 }
@@ -88,6 +93,7 @@ void u230_rx_streamer::start_at(uint64_t tick) { start(false, tick); }
 void u230_rx_streamer::enable_realtime_rx()
 {
     std::lock_guard<std::mutex> lock(_mutex);
+    if (_active && !_error && _realtime) return;
     require_idle();
     _realtime = true;
 }
@@ -108,13 +114,20 @@ void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
     options.timed_start = tick.has_value();
     options.start_tick = tick.value_or(0);
     if (_realtime && tick) {
-        // Round one millisecond up: the first DMA delivers a complete subframe.
-        const unsigned divisor = 1000 * (1020 / channels());
-        options.packets_per_dma = (rate + divisor - 1) / divisor;
+        // Default to a complete subframe. A smaller cap permits incremental delivery.
+        const unsigned packet_ticks = 1020 / channels();
+        const unsigned divisor = 1000 * packet_ticks;
+        options.packets_per_dma = u230::realtime_rx_batch(
+            rate, packet_ticks, (rate + divisor - 1) / divisor);
     }
+    const bool align = _realtime && tick && u230::align_rx_ms();
+    const auto cpu = _realtime && tick ? u230::realtime_cpu("IQTAXI_U230_RT_RX_CPU") : u230::WorkerCpus{};
     _head = _size = _offset = 0;
     _metrics = u230::latency_enabled();
     _delivery = {};
+    _first_delivered = _next_tick = _delivered = _delivery_gaps = 0;
+    _dropped_packets = _peak_packets = 0;
+    _gap_reported = false;
     _gap = discontinuity;
     _armed = false;
     _awaiting_timed_start = options.timed_start;
@@ -123,10 +136,12 @@ void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
     _rate = rate;
     _timebase = {};
     ++_generation;
-    _worker = std::thread([this, options] {
+    _worker = std::thread([this, options, cpu, align] {
         try {
-            _run(options, [this] { return _stop_requested.load(); },
-                 [this](const uint8_t* data, size_t bytes) { enqueue(data, bytes); },
+            u230::configure_worker("iqtaxi-u230-rx",cpu);
+            api::U230RxPacketConsumer consume = [this](const uint8_t* data, size_t bytes) { enqueue(data, bytes); };
+            if (align) consume = u230::AlignedRxConsumer{std::move(consume)};
+            _run(options, [this] { return _stop_requested.load(); }, consume,
                  [this](api::U230RxTimebase timebase) {
                      std::lock_guard<std::mutex> lock(_mutex);
                      _timebase = timebase;
@@ -170,6 +185,12 @@ void u230_rx_streamer::_stop()
     lock.lock();
     _busy = false;
     _delivery.print("rx_reap_to_read_us");
+    if (_metrics && (_delivered || _dropped_packets || _delivery_gaps))
+        std::fprintf(stderr,"U230_TIME rx_delivered first=%llu useful=%llu gaps=%llu"
+            " dropped_packets=%llu dropped_samples=%llu peak_packets=%zu capacity_packets=%zu\n",
+            (unsigned long long)_first_delivered, (unsigned long long)_delivered,
+            (unsigned long long)_delivery_gaps, (unsigned long long)_dropped_packets,
+            (unsigned long long)(_dropped_packets * (1020 / channels())), _peak_packets, _queue.size());
     auto error = std::exchange(_error, nullptr);
     if (error) std::rethrow_exception(error);
 }
@@ -182,6 +203,7 @@ void u230_rx_streamer::enqueue(const uint8_t* data, size_t bytes)
     for (size_t copied = 0; copied < packets && !_stop_requested;) {
         const auto count = std::min(packets - copied, _queue.size() - _size);
         if (!count) {
+            if (_metrics) _dropped_packets += packets - copied;
             _gap = true;
             break;
         }
@@ -209,6 +231,7 @@ void u230_rx_streamer::enqueue(const uint8_t* data, size_t bytes)
                     (unsigned long long)u230::iq_load_le(data+8,8),count,(unsigned long long)_generation);
         }
         _size += count;
+        if (_metrics) _peak_packets = std::max(_peak_packets, _size);
         _awaiting_timed_start = false;
         _gap = false;
         copied += count;
@@ -239,6 +262,10 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
     if (_error) std::rethrow_exception(_error);
     if (!_size) return 0;
     if (_queue[_head].gap) {
+        if (_metrics) {
+            ++_delivery_gaps;
+            _gap_reported = true;
+        }
         _queue[_head].gap = false;
         flags = api::RX_FIFO_FLAG_DISCONTINUITY_BEFORE;
         return 0;
@@ -263,7 +290,21 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
         const auto* payload = _queue[_head].bytes.data() + 16;
         size_t converted = 0;
 #ifdef __SSE2__
-        if (active_channels == 2 && format == MICRORF_FORMAT_FLOAT32) {
+        if (active_channels == 1 && format == MICRORF_FORMAT_FLOAT32) {
+            // Both 1R masks deliver contiguous I,Q pairs. Sign-extend four
+            // samples together, leaving any fragment tail to the scalar loop.
+            const auto scale = _mm_set1_ps(1.0f / rx_full_scale);
+            auto* output = static_cast<uint8_t*>(buffs[0]) + produced * 8;
+            for (; converted + 4 <= take; converted += 4) {
+                __m128i samples;
+                std::memcpy(&samples, payload + (_offset + converted) * 4, sizeof(samples));
+                const auto sign = _mm_srai_epi16(samples, 15);
+                const auto lo = _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(samples, sign)), scale);
+                const auto hi = _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(samples, sign)), scale);
+                std::memcpy(output + converted * 8, &lo, sizeof(lo));
+                std::memcpy(output + converted * 8 + sizeof(lo), &hi, sizeof(hi));
+            }
+        } else if (active_channels == 2 && format == MICRORF_FORMAT_FLOAT32) {
             const auto scale = _mm_set1_ps(1.0f / rx_full_scale);
             auto* output0 = static_cast<uint8_t*>(buffs[0]) + produced * 8;
             auto* output1 = static_cast<uint8_t*>(buffs[1]) + produced * 8;
@@ -306,6 +347,15 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
         }
     }
     if (reaped_us) _delivery.observe(u230::monotonic_us()-reaped_us);
+    if (_metrics && produced) {
+        if (!_delivered) _first_delivered = tick;
+        // A gap notification and the first post-gap timestamp describe the
+        // same boundary. Subsequent fragments follow the new timeline.
+        else if (!_gap_reported && tick != _next_tick) ++_delivery_gaps;
+        _gap_reported = false;
+        _next_tick = tick + produced;
+        _delivered += produced;
+    }
     return produced;
 }
 

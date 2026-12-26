@@ -175,7 +175,66 @@ public:
             std::cout<<(tx?"TX":"RX")<<"_PN ms="<<milliseconds<<" I0/Q0/I1/Q1=";
             for(auto v:result) std::cout<<" 0x"<<std::hex<<v;
             std::cout<<std::dec<<'\n';
-            for(auto v:result) if(v&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS)) throw std::runtime_error("PN_ERR/PN_OOS observed");
+            bool pn_fault=false;
+            for(auto v:result) pn_fault |= (v&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS))!=0;
+            if(pn_fault && tx) {
+                std::array<uint32_t,6> rx_clocks{},tx_clocks{};
+                const auto clocks=ad9361_get_trx_clock_chain(phy,rx_clocks.data(),tx_clocks.data());
+                std::cerr<<"U230_PN_DIAG direction=TX rate="<<report.sample_rate_hz
+                         <<" rx_delay=0x"<<std::hex<<unsigned(spi(REG_RX_CLOCK_DATA_DELAY))
+                         <<" tx_delay=0x"<<unsigned(spi(REG_TX_CLOCK_DATA_DELAY))
+                         <<" observe=0x"<<unsigned(spi(REG_OBSERVE_CONFIG))
+                         <<" bist=0x"<<unsigned(spi(REG_BIST_CONFIG))<<std::dec
+                         <<" clocks_rc="<<clocks<<" rx_clocks=";
+                for(auto v:rx_clocks) std::cerr<<v<<',';
+                std::cerr<<" tx_clocks=";
+                for(auto v:tx_clocks) std::cerr<<v<<',';
+                std::cerr<<'\n';
+                for(unsigned c=0;c<4;++c)
+                    std::cerr<<"U230_PN_LANE index="<<c<<" status=0x"<<std::hex<<result[c]
+                             <<" adc_ctrl=0x"<<read(rx_base+0x400+c*0x40)
+                             <<" adc_pn=0x"<<read(rx_base+0x418+c*0x40)
+                             <<" dac_ctrl6=0x"<<read(tx_base+0x414+c*0x40)
+                             <<" dac_select=0x"<<read(tx_base+0x418+c*0x40)<<std::dec<<'\n';
+                // Diagnose a marginal TX LVDS window only on failure. The DAC
+                // remains at its muted BIST source; sweep each clock/data
+                // phase at the requested sample rate and restore the delay.
+                const auto saved_delay=spi(REG_TX_CLOCK_DATA_DELAY);
+                std::array<std::array<uint16_t,4>,16> pass{};
+                const auto restore_delay=[&] {
+                    ad9361_ensm_force_state(phy,ENSM_STATE_ALERT);
+                    check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,saved_delay),
+                          "restore diagnostic TX delay");
+                    ad9361_ensm_force_state(phy,ENSM_STATE_FDD);
+                };
+                try {
+                    for(unsigned clock=0;clock<16;++clock) {
+                        ad9361_ensm_force_state(phy,ENSM_STATE_ALERT);
+                        check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,
+                              FB_CLK_DELAY(clock)|TX_DATA_DELAY(0)),"diagnostic TX delay");
+                        ad9361_ensm_force_state(phy,ENSM_STATE_FDD);
+                        for(unsigned data=0;data<16;++data) {
+                            if(data) check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,
+                                       FB_CLK_DELAY(clock)|TX_DATA_DELAY(data)),"diagnostic TX delay");
+                            for(unsigned c=0;c<4;++c) write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                            for(unsigned c=0;c<4;++c)
+                                if(!(read(rx_base+0x404+c*0x40)&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS)))
+                                    pass[clock][c]|=uint16_t(1u<<data);
+                        }
+                    }
+                } catch(...) {
+                    try {restore_delay();} catch(...) {}
+                    throw;
+                }
+                restore_delay();
+                for(unsigned clock=0;clock<16;++clock) {
+                    std::cerr<<"U230_TX_DELAY_SWEEP clock="<<clock;
+                    for(unsigned c=0;c<4;++c) std::cerr<<" lane"<<c<<"=0x"<<std::hex<<pass[clock][c]<<std::dec;
+                    std::cerr<<'\n';
+                }
+            }
+            if(pn_fault) throw std::runtime_error("PN_ERR/PN_OOS observed");
         } catch(...) {
             auto original=std::current_exception();
             const auto transport_error=context.last_error();context.clear_error();

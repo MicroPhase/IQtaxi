@@ -70,6 +70,7 @@ How to read the probe:
 
 - `Device: IQTAXI U230 PCIe` and `Mboard: U230` identify the U230 backend. UHD uses its generic motherboard/daughterboard hierarchy; `A:A` and `A:B` are logical frontend paths, not names printed on the enclosure. A blank `serial` means the backend does not have a board serial to report. `addr=0` selects PCIe FPGA ID 0, not an IP address.
 - `RX/TX DSP Freq range: 0.000 to 0.000 MHz` means no digital frequency offset. Tune the RF frontend instead; the listed RX 70 MHz to 6 GHz and TX 47 MHz to 6 GHz are profile limits, not a full-band RF qualification.
+  UHD AUTO tuning writes the RFPLL readback residual to the DSP property. The adapter accepts up to 5 Hz of quantization residual and reports the actual RF readback with zero DSP shift. For example, 5843000000 Hz can read back as 5842999996 Hz. This is a register readback, not a measurement of absolute oscillator accuracy. Run `u230_uhd_smoke --gqrx-tuning` through the local wrapper to check RX and muted TX tuning.
 - In `tx_mode=muted`, the fixed `-89.75 dB` UHD TX gain is displayed as `-89.8 dB`. In `rf` mode the backend exposes `-89.75` to `0 dB` in `0.25 dB` steps; UHD TX gain is the negative of U230 attenuation. A probe does not start TX streaming.
 - The PN scan deliberately tries passing and failing delay taps. Use the final positive `RX_PN ms=` and `TX_PN ms=` results and the application exit status to judge calibration, not an individual scan line.
 
@@ -84,6 +85,21 @@ numchan=1 uhd,type=u230,addr=0,tx_mode=muted
 ```
 
 On the development host, `gqrx -c U230-UHD.conf` opens the 1860 MHz profile. Click Start DSP or press `Ctrl+D`. Open the IQ recorder with `Ctrl+I`. Gqrx uses the UHD RX path for the spectrum, waterfall and IQ recording. The independent UHD smoke test exercises muted TX.
+
+To test an uninstalled build, use the wrapper with an absolute build directory:
+
+```bash
+IQTAXI_BUILD_DIR="$PWD/build/u230-uhd" IQTAXI_U230_LATENCY=1 \
+  ./src/UHD/run_u230_uhd.sh gqrx -c U230-UHD.conf
+```
+
+The muted path also configures manual gain before the first gain write. Reapplying the current subdevice mapping, sample rate, bandwidth, frequency or RX gain preserves reception. Close the streamer before selecting a different mapping. Stop DSP to print `rx_delivered` counts with latency tracing enabled.
+
+For single-channel Gqrx at 61.44 MS/s, set `IQTAXI_U230_RX_QUEUE_PACKETS=16384` before creating the streamer to buffer about 272 ms of input while the application pauses. This allocates about 64 MiB of host memory for packet data. The device default is 4096 packets (68 ms). Values from 4096 to 32768 are supported. This setting leaves the DMA ring and FPGA unchanged. The reader can consume packets immediately, but a stalled reader may see older samples until it catches up.
+
+With `IQTAXI_U230_LATENCY=1`, `gaps` counts boundaries seen by the reader, including explicit reconfiguration. A notification and its following timestamp jump count once. `dropped_packets` and `dropped_samples` count host queue losses (samples per channel), even if stopped before the next delivery. `peak_packets` reports host queue usage. `rx_reap_to_read_us` measures the age of the first packet in a read since DMA reap, including time queued.
+
+On a new exclusive open, IQTAXI checks for a previous drained or faulted RX session. For CSR v2, a guarded FLUSH requires a drained source with no error or pending packets; fault recovery requires firmware support and DMA settlement. Look for `U230_RX_FLUSHED` or `U230_RX_RECOVERED`. A running source, pending time command, active TX or a refused DMA guard blocks cleanup. Save the status, pending count and error before resetting a board. Discovery alone does not run recovery.
 
 A cross-band RX retune can change the AD9361 gain table. IQTAXI preserves each channel's existing gain when supported by the new table; otherwise it applies the nearest supported endpoint and checks the hardware readback. The UHD named RX gain setter also clamps finite values to the current UHD range, so a cached Gqrx slider range does not cause an out-of-range exception. The slider itself may still show its old range; the UHD gain getter returns the applied value. Changing RX gain alone does not restart DMA. A cross-band retune can still require a DMA restart.
 

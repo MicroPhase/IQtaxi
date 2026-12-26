@@ -6,8 +6,10 @@
 #include <atomic>
 #include <charconv>
 #include <complex>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 #ifdef __linux__
@@ -18,19 +20,38 @@ using namespace sdr::api;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using sdr::driver::u230::SessionMetric;
-constexpr uint64_t rate=3840000, frame=rate/1000, lead=4*frame;
-constexpr uint64_t padded_samples(uint64_t frames, unsigned channels) {
+constexpr uint64_t padded_samples(uint64_t frames, unsigned channels, uint64_t frame=3840) {
     const uint64_t step=1020/channels;
     return ((frames*frame+step-1)/step)*step;
 }
 static_assert(padded_samples(35000,1)==134400300);
 static_assert(padded_samples(1800000,2)>=6912000000ULL);
 static_assert(padded_samples(1800000,2)<6912000510ULL);
-static_assert(1118482ULL*frame>UINT32_MAX && 1118481ULL*frame<UINT32_MAX);
+static_assert(1118482ULL*3840>UINT32_MAX && 1118481ULL*3840<UINT32_MAX);
+static_assert(padded_samples(1800000,1,7680)==13824000840ULL);
+static_assert(padded_samples(1800000,1,30720)==55296000300ULL);
+
+struct Profile {
+    uint32_t rate, bandwidth;
+};
+
+// Preserve the original 15/25 CLI. 6 PRB uses a 2x resampled RF stream.
+static Profile lte_profile(const std::string& prb, const std::string& fft)
+{
+    const bool standard = fft == "standard";
+    if (!standard && fft != "short") throw std::invalid_argument("expected standard or short FFT");
+    if (prb == "6" && !standard) return {3840000, 1400000};
+    if (prb == "15") return {3840000, 3000000};
+    if (prb == "25") return {standard ? 7680000u : 5760000u, 5000000};
+    if (prb == "50") return {standard ? 15360000u : 11520000u, 10000000};
+    if (prb == "75") return {standard ? 23040000u : 15360000u, 15000000};
+    if (prb == "100") return {standard ? 30720000u : 23040000u, 20000000};
+    throw std::invalid_argument("unsupported LTE PRB/FFT combination");
+}
 
 int main(int argc, char** argv) try {
-    if (argc<2 || argc>4 || std::string(argv[1])!="--muted")
-        throw std::invalid_argument("usage: --muted [seconds [reactive|timed1|timed2|untimed2|rx|tx]]");
+    if (argc<2 || argc>6 || std::string(argv[1])!="--muted")
+        throw std::invalid_argument("usage: --muted [seconds [reactive|timed1|timed2|untimed2|rx|tx [6|15|25|50|75|100 [short|standard]]]]");
     uint64_t seconds=35;
     if (argc>=3) {
         const auto end=argv[2]+std::strlen(argv[2]);
@@ -38,13 +59,17 @@ int main(int argc, char** argv) try {
         if (parsed.ec!=std::errc{} || parsed.ptr!=end || !seconds || seconds>7200)
             throw std::invalid_argument("expected 1..7200 seconds");
     }
-    const std::string mode=argc==4?argv[3]:"reactive";
+    const std::string mode=argc>=4?argv[3]:"reactive";
     const bool reactive=mode=="reactive", timed=mode!="untimed2";
     const bool rx_only=mode=="rx", tx_only=mode=="tx";
     if (!rx_only && !tx_only && !reactive && timed && mode!="timed1" && mode!="timed2")
         throw std::invalid_argument("unknown mode");
     const unsigned channels=(mode=="timed2" || !timed)?2:1;
-    const uint64_t frames=seconds*1000, padded=padded_samples(frames,channels);
+    const std::string prb=argc>=5 ? argv[4] : "15";
+    const std::string fft=argc==6 ? argv[5] : (prb=="6" || prb=="15" ? "short" : "standard");
+    const auto profile=lte_profile(prb,fft);
+    const uint64_t rate=profile.rate, frame=rate/1000, lead=4*frame;
+    const uint64_t frames=seconds*1000, padded=padded_samples(frames,channels,frame);
 #ifdef __linux__
     if (mlockall(MCL_CURRENT | MCL_FUTURE)) throw std::runtime_error("mlockall failed");
 #endif
@@ -53,11 +78,14 @@ int main(int argc, char** argv) try {
     if (!caps) throw std::runtime_error("U230 not found");
     U230Ad9361Options options;
     options.sample_rate_hz=rate;
-    options.bandwidth_hz=3000000;
+    options.bandwidth_hz=profile.bandwidth;
     caps->initializeRf(options);
     const auto rf=caps->getRfConfiguration();
+    std::cout<<"U230_RF_RATE rate="<<rf.sample_rate_hz<<" rx_bw="<<rf.rx_bandwidth_hz
+             <<" tx_bw="<<rf.tx_bandwidth_hz<<" prb="<<prb<<" fft="<<fft<<std::endl;
     if (rf.tx_enabled || rf.tx_attenuation_mdB[0]!=89750 || rf.tx_attenuation_mdB[1]!=89750 ||
-        rf.sample_rate_hz!=rate) throw std::runtime_error("RF mute/rate mismatch");
+        rf.sample_rate_hz!=rate || rf.rx_bandwidth_hz!=profile.bandwidth ||
+        rf.tx_bandwidth_hz!=profile.bandwidth) throw std::runtime_error("RF mute/rate/bandwidth mismatch");
     auto rx=device->get_rx_stream();
     auto tx=device->get_tx_stream();
     auto* reader=queryU230RxStreamer(*rx);
@@ -177,7 +205,8 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("FPGA playback mismatch");
     std::cout<<"PASS_REACTIVE_DUPLEX mode="<<mode<<" frames="<<frames<<" rx_first="<<(tx_only?0:first)
         <<" tx_first="<<report.first_tick<<" tx_last="<<report.last_tick
-        <<" played="<<report.samples_per_channel<<std::endl;
+        <<" played="<<report.samples_per_channel<<" received="<<received<<" sent="<<sent
+        <<" padding="<<padded-sent<<" rate="<<rate<<" dmas="<<report.dma_count<<std::endl;
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<"FAIL_REACTIVE_DUPLEX "<<e.what()<<std::endl;

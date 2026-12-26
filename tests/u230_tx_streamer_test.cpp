@@ -1,11 +1,20 @@
 #include "U230/u230_tx_streamer.hpp"
+#include "U230/u230_tx_dma_pump.hpp"
+#include <deque>
 #include "U230/u230_iq_protocol.hpp"
 #include "sdr/api/Device.hpp"
 #include <array>
 #include <atomic>
 #include <future>
+#include <cstdlib>
+#include <utility>
+#include <limits>
 #include <iostream>
 #include <stdexcept>
+#ifdef __linux__
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 using namespace sdr::api;
 using namespace sdr::driver;
@@ -73,8 +82,365 @@ static void check_realtime_launch()
     rejects<std::runtime_error>([&]{ (void)failed.timed_sample_rate_hz(); });
 }
 
+static void check_single_cf32_packet_boundaries()
+{
+    // A rejected write must leave both the partial packet and the next tick intact.
+    constexpr size_t count = 2047;
+    std::vector<float> input(count * 2 + 1);
+    auto* values = input.data() + 1;
+    for (size_t i=0; i<count*2; ++i)
+        values[i] = (int((i * 113) % 4099) - 2049) / 1600.f;
+    values[1] = -1.f;
+    values[2] = 1.f;
+    values[3] = 0.5f;
+    u230_tx_streamer tx([&](const auto&, const auto& source) {
+        U230TxStreamReport report;
+        std::array<uint8_t,4080> payload{};
+        while (source(payload.data(), payload.size(), report.samples_per_channel)) {
+            for (size_t i=0; i<1020; ++i) {
+                const size_t n = report.samples_per_channel+i;
+                int16_t re, im;
+                u230::decode_sc16(payload.data()+4*i, true, re, im);
+                check(re == (n<count ? u230::cf32_to_sc16(values[2*n]) : 0) &&
+                      im == (n<count ? u230::cf32_to_sc16(values[2*n+1]) : 0),
+                      "single TX CF32 order, saturation, rejection or padding mismatch");
+            }
+            report.samples_per_channel += 1020;
+            ++report.packets;
+        }
+        return report;
+    }, [] { return 30720000u; }, true, 16, 16);
+    tx.set_channel_mask(1);
+    tx.set_start_tick(12345);
+    tx.set_stream_tx_start();
+    tx_packet_metadata md{};
+    md.flags_valid = md.has_time = true;
+    md.timestamp = 12345;
+    const auto write = [&](const float* ptr, size_t samples) {
+        const void* buf[]{ptr};
+        return tx.send_for_with_metadata({buf,1}, samples, MICRORF_FORMAT_FLOAT32, md, 10ms);
+    };
+    check(write(values,3)==3,"short CF32 head");
+    md.timestamp += 3;
+    std::vector<float> bad(2044, .75f);
+    for (auto invalid : {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                         std::numeric_limits<float>::quiet_NaN()}) {
+        bad.back() = invalid;
+        rejects<u230::iq_protocol_error>([&]{write(bad.data(),1022);});
+    }
+    check(write(values+6,count-3)==count-3,"short CF32 tail");
+    tx.set_stream_tx_stop();
+    check(tx.playback_report().packets==3,"rejected TX left queued samples");
+}
+
+#ifndef _WIN32
+// Hold back the next application write until the last complete packet of
+// this one reaches SUBMIT. The 600-sample tail must wait for real data.
+static void check_ready_dma(unsigned channels, unsigned extra, bool buffered, bool early,
+                            const char* policy="legacy")
+{
+    const unsigned mtu = 1020 / channels;
+    const unsigned tail = channels == 1 ? 600 : 300;
+    const uint64_t first = 0x1ffffff00ULL;
+    std::promise<void> delivered;
+    auto ready = delivered.get_future();
+    std::vector<unsigned> lengths;
+    unsigned packets = 0, markers = 0, starts = 0;
+    u230_tx_streamer tx([&](const auto& opts, const U230TxPacketSource& source) {
+        std::array<std::array<uint8_t,3*4096>,16> ring{};
+        std::deque<u230::QueuedTxCompletion> pending;
+        check(opts.packets_per_dma==3 && opts.queue_depth==16, "unexpected TX geometry");
+        return u230::run_tx_ordered_pump(opts,opts.first_tick,std::chrono::steady_clock::now(),
+            500ms,[&](unsigned s){ return ring.at(s).data(); },
+            [&](unsigned s, unsigned bytes) {
+                pending.push_back({s,bytes,0});
+                if (bytes==16) {
+                    check(s==15 && packets==4+extra,"early EOB or missing data");
+                    ++markers;
+                    return;
+                }
+                lengths.push_back(bytes/4096);
+                for (unsigned i=0;i<bytes;i+=4096) {
+                    const auto* packet=ring.at(s).data()+i;
+                    const auto h=u230::decode_iq_header(packet,4096,true);
+                    check(h.seq==packets && h.timestamp==first+packets*mtu,"TX sequence or tick");
+                    for (unsigned t=0;t<mtu;++t) {
+                        int16_t re,im;
+                        u230::decode_sc16(packet+16+4*t*channels,true,re,im);
+                        check(re==(packets==3+extra && t>=tail ? 22 : 11),"padded or reordered IQ");
+                    }
+                    ++packets;
+                }
+                if (packets==3+extra) delivered.set_value();
+            },[&](auto){ auto c=pending.front(); pending.pop_front(); return c; },
+            [&]{ ++starts; },{},[](auto,bool){return false;},{},buffered,source).report;
+    },[]{return 7680000u;},true,16,1);
+    setenv("IQTAXI_U230_RT_TX_MAX_PACKETS","3",1);
+    setenv("IQTAXI_U230_RT_TX_POLICY",policy,1);
+    setenv("IQTAXI_U230_RT_TX_READY",early && !std::strcmp(policy,"legacy") ? "1" : "0",1);
+    tx.set_channel_mask(channels==1 ? 1 : 3);
+    tx.enable_realtime_tx();
+    tx.set_start_tick(first);
+    tx.set_stream_tx_start();
+    std::vector<int16_t> iq(2*6*mtu,11);
+    const void* buffers[]={iq.data(),iq.data()};
+    const unsigned count=(3+extra)*mtu+tail;
+    check(tx.send_for({buffers,channels},count,MICRORF_FORMAT_INT16,10ms)==count,"short first write");
+    const bool submitted=early && ready.wait_for(100ms)==std::future_status::ready;
+    std::fill(iq.begin(),iq.end(),22);
+    check(tx.send_for({buffers,channels},mtu-tail,MICRORF_FORMAT_INT16,10ms)==mtu-tail,"short tail");
+    tx.set_stream_tx_stop();
+    unsetenv("IQTAXI_U230_RT_TX_READY");
+    unsetenv("IQTAXI_U230_RT_TX_POLICY");
+    unsetenv("IQTAXI_U230_RT_TX_MAX_PACKETS");
+    check(!early || submitted,"complete TX packets waited for next application write");
+    const auto expected=early ? std::vector<unsigned>{3,extra,1} : std::vector<unsigned>{3,extra+1};
+    check(lengths==expected && markers==1 && starts==1,"wrong DMA lengths or marker count");
+    check(tx.playback_report().last_tick==first+(4+extra)*mtu-1,"wrong last tick");
+}
+
+static void check_publication()
+{
+    setenv("IQTAXI_U230_LATENCY","1",1);
+    setenv("IQTAXI_U230_RT_TX_POLICY","batch",1);
+    u230_tx_streamer tx([](const auto&, const U230TxPacketSource& source) {
+        const auto* live=source.target<u230::LiveTxSource>();
+        check(live && live->take_ready,"missing batch source");
+        U230TxStreamReport r;
+        std::array<uint8_t,3*4096> data{};
+        u230::TxPullTiming times[3]{};
+        while (auto n=live->take_ready(live->stream,data.data()+16,3,times)) {
+            for (unsigned i=0;i<n;++i) {
+                const auto& t=times[i];
+                check(t.ready_us>0 && t.ready_us<=t.published_us && t.published_us<=t.taken_us,
+                      "unpublished TX packet or stale slot on wrap");
+                check(t.entered_us<=t.locked_us && t.locked_us<=t.taken_us,"invalid TX lock time");
+            }
+            r.packets+=n;
+            r.samples_per_channel+=n*1020;
+        }
+        return r;
+    },[]{return 7680000u;},true,3,1);
+    tx.set_channel_mask(1);
+    std::array<int16_t,2*2041> data{};
+    const void* buffers[]={data.data()};
+    for (int close=0;close<3;++close) {
+        tx.enable_realtime_tx();
+        tx.set_start_tick(123);
+        tx.set_stream_tx_start();
+        tx_packet_metadata md{};
+        md.flags_valid=true;
+        for (unsigned i=0;i<8;++i) {
+            md.end_of_burst=close==1 && i==7;
+            for (size_t left=1021;left;) {
+                auto n=tx.send_for_with_metadata({buffers,1},left,MICRORF_FORMAT_INT16,md,100ms);
+                check(n && n<=left,"stalled at wrap");
+                left-=n;
+            }
+        }
+        if (close==2) {
+            md.end_of_burst=true;
+            tx.send_for_with_metadata({buffers,1},0,MICRORF_FORMAT_INT16,md,100ms);
+        }
+        tx.set_stream_tx_stop();
+        check(tx.playback_report().packets==9,"lost STOP/EOB tail");
+    }
+    unsetenv("IQTAXI_U230_RT_TX_POLICY");
+    unsetenv("IQTAXI_U230_LATENCY");
+}
+
+static void check_realtime_tx_batch()
+{
+    unsigned observed = 0;
+    unsigned rate = 23040000;
+    u230_tx_streamer tx([&](const auto& opts, const auto& source) {
+        observed = opts.packets_per_dma;
+        check(opts.queue_depth==16 && opts.first_tick==2304000, "TX cap changed depth or tick");
+        std::array<uint8_t,4080> data{};
+        U230TxStreamReport report;
+        while (source(data.data(),data.size(),report.samples_per_channel)) {
+            ++report.packets;
+            report.samples_per_channel += 1020;
+        }
+        return report;
+    }, [&] { return rate; }, true, 16, 1);
+    tx.set_channel_mask(1);
+    const char* key = "IQTAXI_U230_RT_TX_MAX_PACKETS";
+    std::array<float,2040> iq{};
+    const void* buffers[]{iq.data()};
+    struct Case { const char* cap; unsigned hz, expected; };
+    for (auto [cap, hz, expected] : {Case{"3",23040000,3}, {"32",23040000,22},
+                                     {"auto",7680000,3}, {"auto",15360000,3},
+                                     {"auto",23040000,3}, {"auto",30720000,4},
+                                     {"3",30720000,3}, {"auto",1920000,1}}) {
+        rate = hz;
+        setenv(key, cap, 1);
+        tx.enable_realtime_tx();
+        tx.set_start_tick(2304000);
+        tx.set_stream_tx_start();
+        check(tx.send_for({buffers,1},1020,MICRORF_FORMAT_FLOAT32,10ms)==1020,"short TX cap write");
+        tx.set_stream_tx_stop();
+        check(observed == expected, "wrong TX batch");
+    }
+    unsetenv(key);
+}
+
+// The first 30 packets and the launch boundary retain TX3 geometry.
+// Later groups can use four packets; the last short group must precede EOB.
+static void check_auto_tx_preload()
+{
+    using clock=std::chrono::steady_clock;
+    std::vector<unsigned> groups;
+    std::promise<void> queued;
+    auto ready=queued.get_future();
+    const uint64_t first=0x1ffffff00ULL;
+    unsigned sent=0;
+    u230_tx_streamer tx([&](const auto& opts, const U230TxPacketSource& source) {
+        check(opts.packets_per_dma==4 && opts.queue_depth==16, "auto TX geometry");
+        check(ready.wait_for(500ms)==std::future_status::ready,"auto TX source timeout");
+        std::array<std::array<uint8_t,4*4096>,16> ring{};
+        std::deque<u230::QueuedTxCompletion> pending;
+        const auto launch=clock::now()+50ms;
+        return u230::run_tx_ordered_pump(opts,first,launch,500ms,
+            [&](unsigned slot){return ring.at(slot).data();},
+            [&](unsigned slot,unsigned bytes){
+                pending.push_back({slot,bytes,0});
+                if(bytes==16) {
+                    check(slot==15 && sent==39,"misplaced EOB");
+                    groups.push_back(0);
+                    return;
+                }
+                check(slot<15 && bytes<=4*4096,"invalid auto DMA slot");
+                if(sent>=30) check(clock::now()>=launch,"exceeded preload credit");
+                groups.push_back(bytes/4096);
+                for(unsigned pos=0;pos<bytes;pos+=4096){
+                    const auto h=u230::decode_iq_header(ring[slot].data()+pos,4096,true);
+                    check(h.seq==sent && h.timestamp==first+sent*1020,"auto TX discontinuity");
+                    ++sent;
+                }
+            },[&](auto){auto c=pending.front();pending.pop_front();return c;},
+            []{},{},[](auto,bool){return false;},{},false,source,{},nullptr,false,31).report;
+    },[]{return 30720000u;},true,64,1);
+    setenv("IQTAXI_U230_RT_TX_MAX_PACKETS","auto",1);
+    setenv("IQTAXI_U230_RT_TX_READY","1",1);
+    tx.set_channel_mask(1);
+    tx.enable_realtime_tx();
+    tx.set_start_tick(first);
+    tx.set_stream_tx_start();
+    std::vector<int16_t> iq(2*39*1020,11);
+    for(size_t off=0;off<39*1020;) {
+        const void* buffers[]{iq.data()+2*off};
+        auto n=tx.send_for({buffers,1},39*1020-off,MICRORF_FORMAT_INT16,100ms);
+        check(n && n<=39*1020-off,"auto TX short write");
+        off+=n;
+    }
+    queued.set_value();
+    tx.set_stream_tx_stop();
+    check(groups==std::vector<unsigned>({3,3,3,3,3,3,3,3,3,3,3,4,2,0}),"auto TX transition");
+    unsetenv("IQTAXI_U230_RT_TX_READY");
+    unsetenv("IQTAXI_U230_RT_TX_MAX_PACKETS");
+}
+#endif
+
+#ifdef __linux__
+static void check_tx_worker_cpu()
+{
+    const auto key = "IQTAXI_U230_RT_TX_CPU";
+    cpu_set_t original{}, after{};
+    check(!sched_getaffinity(0,sizeof(original),&original),"read test CPU mask");
+    const int cpu = sched_getcpu();
+    cpu_set_t expected{};
+    CPU_SET(cpu,&expected);
+    bool pinned = false;
+    u230_tx_streamer tx([&](const auto&,const auto& source) {
+        cpu_set_t mask{};
+        pinned = !sched_getaffinity(0,sizeof(mask),&mask) && CPU_EQUAL(&mask,&expected);
+        std::array<uint8_t,4080> iq{};
+        U230TxStreamReport report;
+        while (source(iq.data(),iq.size(),report.samples_per_channel)) {
+            report.samples_per_channel += 1020;
+            ++report.packets;
+        }
+        return report;
+    },[]{return 7680000u;},true,16,1);
+    tx.set_channel_mask(1);
+    tx.enable_realtime_tx();
+    tx.set_start_tick(200000);
+    for (auto value : {"-1","12x","", "999999999999","1,","1,,2",",2","1,-2","1,1"}) {
+        setenv(key,value,1);
+        rejects<std::invalid_argument>([&]{tx.set_stream_tx_start();});
+    }
+    // A standby worker can reject an unavailable CPU before consuming the
+    // pending timestamp or accepting IQ, then retry the very same launch.
+    if (sysconf(_SC_NPROCESSORS_CONF)<CPU_SETSIZE) {
+        setenv(key,std::to_string(CPU_SETSIZE-1).c_str(),1);
+        rejects<std::system_error>([&]{tx.set_stream_tx_start();});
+    }
+    setenv(key,std::to_string(cpu).c_str(),1);
+    tx.set_stream_tx_start();
+    std::array<int16_t,2040> iq{};
+    const void* data[]={iq.data()};
+    check(tx.send_for({data,1},1020,MICRORF_FORMAT_INT16,10ms)==1020,"short pinned TX");
+    tx.set_stream_tx_stop();
+    check(pinned && !sched_getaffinity(0,sizeof(after),&after) && CPU_EQUAL(&after,&original),
+          "TX affinity must apply only to worker");
+    for (int other=0;other<CPU_SETSIZE;++other) {
+        if (other==cpu || !CPU_ISSET(other,&original)) continue;
+        CPU_SET(other,&expected);
+        auto list=std::to_string(cpu)+","+std::to_string(other);
+        setenv(key,list.c_str(),1);
+        for (bool standby : {true,false}) {
+            pinned=false;
+            if (standby) tx.enable_realtime_tx();
+            tx.set_start_tick(220000);
+            tx.set_stream_tx_start();
+            check(tx.send_for({data,1},1020,MICRORF_FORMAT_INT16,100ms)==1020,"short TX");
+            tx.set_stream_tx_stop();
+            check(pinned && !sched_getaffinity(0,sizeof(after),&after) && CPU_EQUAL(&after,&original),
+                  "TX worker CPU list changed or leaked to caller");
+        }
+        break;
+    }
+    unsetenv(key);
+}
+#endif
+
 int main()
 try {
+#ifdef __linux__
+    check_tx_worker_cpu();
+#endif
+#ifndef _WIN32
+    check_publication();
+    check_realtime_tx_batch();
+    check_auto_tx_preload();
+    for (const auto* mode : {"batch","feedback"})
+        for (unsigned ch : {1u,2u})
+            for (bool buffered : {false,true})
+                check_ready_dma(ch,2,buffered,true,mode);
+    u230::TxWatermark wm(3);
+    auto probe=[&](unsigned n,int64_t us) { wm.observe((n<<16)|0x81u,us); };
+    probe(64000,100000);
+    probe(8464,200000); // modulo wrap, 10000 units low
+    check(wm.limit==3,"single low window caused a reduction");
+    probe(18464,300000);
+    check(wm.limit==2,"sustained low water ignored");
+    probe(28464,400000);probe(38464,500000);
+    check(wm.limit==1,"minimum DMA batch");
+    for (int i=1;i<=4;++i) probe(38464,500000+i*100000);
+    check(wm.limit==1,"premature recovery");
+    probe(38464,1000000);
+    check(wm.limit==2,"healthy windows did not restore batch");
+    probe(48464,2000000);
+    probe(58464,2100000);
+    check(wm.limit==2,"stale probe used as current water level");
+    for (bool buffered : {false,true})
+        for (unsigned channels : {1u,2u})
+            for (unsigned extra : {1u,2u})
+                for (bool early : {false,true})
+                    check_ready_dma(channels,extra,buffered,early);
+#endif
+    check_single_cf32_packet_boundaries();
     check_realtime_launch();
     std::atomic<unsigned> starts{0};
     std::atomic<uint64_t> expected_first_tick{0};

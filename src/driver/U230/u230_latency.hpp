@@ -41,6 +41,16 @@ struct Latency {
         if (n) std::fprintf(stderr,"U230_METRIC %s n=%llu min=%lld p99_upper=%lld p999_upper=%lld max=%lld\n",
              name,(unsigned long long)n,(long long)low,(long long)quantile(990),
              (long long)quantile(999),(long long)high);
+        // Derive strict tail counts from existing bucket boundaries at teardown.
+        const auto len = std::strlen(name);
+        if (!n || len < 3 || std::strcmp(name+len-3, "_us")) return;
+        uint64_t above=n;
+        for (size_t i=0; i+1<bins.size() && bounds[i]<=3000; ++i) {
+            above-=bins[i];
+            if (bounds[i]==1000 || bounds[i]==2000 || bounds[i]==3000)
+                std::fprintf(stderr,"U230_TAIL %s gt_us=%lld count=%llu n=%llu\n",
+                    name,(long long)bounds[i],(unsigned long long)above,(unsigned long long)n);
+        }
     }
 };
 struct SessionMetric : Latency {

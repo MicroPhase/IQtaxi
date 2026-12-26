@@ -171,6 +171,22 @@ void test_flash_update_and_gps()
     boundary.registers[key(0x20, 0x44a20008)] = 0x11;
     throws<sdr::api::U230StateError>([&] { device.programFlash(region.start, image); },
                                   "unsettled RX stream allowed Flash mutation");
+    // The same RF idle guard runs before configuring the radio. A previous
+    // process may have left a sticky RX fault with no live receive thread.
+    auto rx = [](unsigned off) -> uint32_t& { return boundary.registers[key(0x20, 0x44a20000+off)]; };
+    rx(8)=0x888; rx(0xc)=1; rx(0x6c)=123; rx(0x70)=1;
+    const auto before_fault=boundary.requests.size();
+    try {
+        device.programFlash(region.start, image);
+        throw std::runtime_error("faulted RX passed idle guard");
+    } catch (const sdr::api::U230StateError& e) {
+        const std::string reason=e.what();
+        check(reason.find("RX FAULT")!=std::string::npos && reason.find("queue full")!=std::string::npos &&
+              reason.find("first_error_tick=4294967419")!=std::string::npos, "missing RX fault diagnostic");
+    }
+    for (auto i=before_fault; i<boundary.requests.size(); ++i)
+        check(boundary.requests[i][6]!=2,"RF idle guard tried to clear RX without DMA guard");
+    rx(0xc)=0; rx(0x6c)=0; rx(0x70)=0;
     boundary.registers[key(0x20, 0x44a20008)] = 0;
     for (unsigned i = 0; i < image.size(); ++i) image[i] = uint8_t(i ^ 0x34);
     device.programFlash(region.start, image);
@@ -1103,6 +1119,47 @@ void test_cancel_compatibility()
     throws<std::system_error>([&]{d.abortTxAtDacBoundary(std::chrono::milliseconds(10));},"old bit accepted DAC abort");
 }
 #ifdef IQTAXI_HAS_U230_RX_RECOVERY
+void test_rx_reopen()
+{
+    boundary.reset();
+    Device device(test_id);
+    auto reg=[](unsigned off)->uint32_t& { return boundary.registers[key(0x20,0x44a20000+off)]; };
+    unsigned writes=0;
+    boundary.alter=[&](Packet&) {
+        const auto& req=boundary.requests.back();
+        if (req[5]!=0x20 || req[6]!=2) return;
+        ++writes;
+        const auto command=word(req,16);
+        check(boundary.recover_guarded && word(req,12)==0x44a2003c &&
+              ((command==7 && reg(8)==0x874) || (command==9 && reg(8)==0x888)),
+              "wrong command or unguarded restart");
+        reg(0x44)=++reg(0x40);
+        reg(8)=0x1800; reg(0xc)=reg(0x64)=0;
+    };
+    const auto refused=[&] {
+        throws<sdr::api::U230StateError>([&]{device.prepareRxRestart();},"unsafe reopen succeeded");
+        check(!writes && !boundary.recover_guarded,"unsafe reopen modified hardware");
+    };
+    reg(0)=2; reg(4)=0xee03; reg(0x100)=2;
+    device.prepareRxRestart();
+    for (auto state : {0x11u,0x22u,0x30u,0x40u}) { reg(8)=state; refused(); }
+    reg(8)=0x874; reg(0x64)=1; refused();
+    reg(0x64)=0; reg(0)=99; refused();
+    reg(0)=2; reg(0x108)=1; refused();
+    reg(0x108)=0; reg(0x200)=1; reg(0x208)=2; refused();
+    reg(0x208)=4;
+    boundary.recover_guard_error=EBUSY;
+    throws<std::system_error>([&]{device.prepareRxRestart();},"retained DMA allowed FLUSH");
+    check(!writes && !boundary.recover_guarded,"failed guard changed RX");
+    boundary.recover_guard_error=0;
+    device.prepareRxRestart();
+    check(writes==1 && !boundary.recover_guarded,"drained RX not flushed");
+    reg(8)=0x888; reg(0xc)=1; reg(0x64)=16; reg(0x6c)=123;
+    device.prepareRxRestart();
+    device.prepareRxRestart();
+    check(writes==2 && !boundary.recover_guarded,"fault recovery not idempotent");
+}
+
 void test_rx_recovery()
 {
     using namespace std::chrono_literals;
@@ -1222,6 +1279,7 @@ int main()
     run("reference_service",test_reference_service);
     run("scheduled_rx_stream",test_scheduled_rx_stream);
 #ifdef IQTAXI_HAS_U230_RX_RECOVERY
+    run("rx_reopen",test_rx_reopen);
     run("rx_recovery",test_rx_recovery);
     run("rx_recovery_dma_settlement",test_rx_recovery_dma_settlement);
 #endif

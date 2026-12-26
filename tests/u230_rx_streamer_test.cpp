@@ -1,11 +1,18 @@
 #include "U230/u230_rx_streamer.hpp"
+#include "U230/u230_rx_dma_pump.hpp"
+#include <deque>
 #include "sdr/api/U230RxStreamer.hpp"
 #include "U230/u230_iq_protocol.hpp"
 #include <array>
 #include <atomic>
 #include <future>
+#include <cstdlib>
+#include <utility>
 #include <iostream>
 #include <stdexcept>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 using namespace sdr::driver;
 using namespace sdr::api;
@@ -25,6 +32,48 @@ static std::array<uint8_t,4096> packet(uint8_t mask, uint64_t tick)
         u230::encode_sc16(bytes.data() + pos, false, second ? -2048 : 1024, second ? 2 : -1);
     }
     return bytes;
+}
+
+// Exercise both single-channel masks, unaligned output, non-vector tails
+// and an odd input offset across the 1020-sample packet boundary.
+static void check_single_cf32(uint8_t mask)
+{
+    constexpr uint64_t first = 0xffffffffULL - 3;
+    std::array<uint8_t,8192> data{};
+    const auto value = [](unsigned n) { return int16_t(int(n * 97 % 4096) - 2048); };
+    for (unsigned p = 0; p < 2; ++p) {
+        auto* packet = data.data() + p * 4096;
+        u230::encode_iq_header(packet, false, {4096, 0xa0, uint16_t(p), first + p * 1020});
+        for (unsigned i = 0; i < 1020; ++i) {
+            const auto n = 1020 * p + i;
+            u230::encode_sc16(packet + 16 + 4 * i, false, value(n), -1 - value(n));
+        }
+    }
+    u230_rx_streamer stream([&](const auto&, const auto& stop, const auto& consume, const auto& ready) {
+        consume(data.data(), data.size());
+        ready({});
+        while (!stop()) std::this_thread::sleep_for(1ms);
+    }, [] { return 30720000u; }, true, 2);
+    stream.set_rx_enable_chan(mask);
+    stream.set_sample_format(MICRORF_FORMAT_FLOAT32);
+    stream._start();
+    unsigned pos = 0;
+    for (unsigned count : {1u, 6u, 1020u, 1013u}) {
+        std::array<float,2042> out{};
+        out.fill(42.f);
+        void* buffers[]{out.data() + 1};
+        int flags = 0;
+        uint64_t tick = 0;
+        check(stream.recv_from_fifo_ticks(buffers, count, flags, tick, 500000) == count &&
+              !flags && tick == first + pos, "1R CF32 tick/count");
+        for (unsigned i = 0; i < count; ++i) {
+            const auto v = value(pos + i);
+            check(out[1 + 2*i] == v / 2048.f && out[2 + 2*i] == (-1 - v) / 2048.f, "1R CF32 I/Q");
+        }
+        check(out.front() == 42.f && out[1 + 2*count] == 42.f, "1R CF32 buffer overrun");
+        pos += count;
+    }
+    stream._stop();
 }
 
 // Distinct I/Q values in each channel and time instant detect lane swaps.
@@ -113,6 +162,8 @@ static void check_session_metadata()
           "overflow gap returned sample metadata");
     check(read(1) == 1 && md.first_tick == tick + 2040 && md.timebase.rate_valid &&
           md.session_generation == generation, "overflow discarded the active timebase");
+    check(read(17) == 17 && !flags && md.first_tick == tick + 2041,
+          "continuous fragment after overflow was marked as a second gap");
     stream._stop();
     rate = 7680000;
     anchored = false;
@@ -129,8 +180,164 @@ static void check_session_metadata()
     stream._stop();
 }
 
-int main()
+#ifndef _WIN32
+// Run through the streamer and queued pump so the test observes the actual
+// descriptor lengths, including the preposted ring and subsequent refills.
+static void check_rx_boundaries(uint32_t rate, unsigned mask, unsigned cap, bool align, bool budget=false)
+{
+    if (budget)
+        setenv("IQTAXI_U230_RT_RX_BATCH_US", "500", 1);
+    else
+        setenv("IQTAXI_U230_RT_RX_MAX_PACKETS", std::to_string(cap).c_str(), 1);
+    setenv("IQTAXI_U230_RT_RX_ALIGN_MS", align ? "1" : "0", 1);
+    const unsigned step = mask == 3 ? 510 : 1020;
+    constexpr uint64_t first = 0xffffffffULL - 100;
+    u230_rx_streamer rx([&](const auto& opts, const auto& stop, const auto& consume, const auto& ready) {
+        if (budget) check(opts.packets_per_dma == cap, "wrong RX descriptor capacity");
+        std::vector<std::vector<uint8_t>> buffers(16, std::vector<uint8_t>(4096 * cap));
+        std::deque<u230::QueuedRxCompletion> pending;
+        uint64_t samples = 0, frame = 1;
+        unsigned seq = 0;
+        bool draining = false;
+        auto report = u230::run_rx_queued_pump(opts,
+            [&](unsigned slot) { return buffers.at(slot).data(); },
+            [&](unsigned slot, unsigned bytes) {
+                check(bytes && bytes % 4096 == 0 && bytes <= cap*4096, "RX batch outside cap");
+                if (!align) check(bytes == cap*4096, "fixed RX length changed");
+                pending.push_back({slot,bytes,0});
+            },
+            [&] {
+                auto item = pending.front();
+                pending.pop_front();
+                if (draining) return u230::QueuedRxCompletion{item.slot,0,-ECANCELED};
+                for (unsigned i = 0; i < item.bytes; i += 4096) {
+                    u230::encode_iq_header(buffers[item.slot].data()+i, false,
+                        {4096,0xa0,uint16_t(seq++),first+samples});
+                    samples += step;
+                }
+                if (samples >= frame * (rate/1000)) {
+                    if (align) check(samples - frame*(rate/1000) < step,
+                                     "RX delayed a complete subframe by at least one extra packet");
+                    ++frame;
+                }
+                return item;
+            }, [] {}, consume, [&] { return frame > 68; }, [&] { draining = true; });
+        check(report.samples_per_channel == samples && report.last_tick == first+samples-1 &&
+              pending.empty(), "RX alignment lost data across ring wrap or STOP");
+        ready({});
+        while (!stop()) std::this_thread::sleep_for(1ms);
+    }, [=] { return rate; }, true);
+    rx.set_rx_enable_chan(mask);
+    rx.enable_realtime_rx();
+    rx.start_at(first);
+    rx._stop();
+    unsetenv("IQTAXI_U230_RT_RX_ALIGN_MS");
+    unsetenv("IQTAXI_U230_RT_RX_BATCH_US");
+    unsetenv("IQTAXI_U230_RT_RX_MAX_PACKETS");
+}
+
+static void check_realtime_rx_batch()
+{
+    unsigned observed = 0;
+    u230_rx_streamer rx([&](const auto& opts, const auto& stop, const auto&, const auto& ready) {
+        observed = opts.packets_per_dma;
+        ready({1,true});
+        while (!stop()) std::this_thread::sleep_for(1ms);
+    }, [] { return 23040000u; }, true, 16);
+    rx.set_rx_enable_chan(1);
+    rx.enable_realtime_rx();
+    const char* key = "IQTAXI_U230_RT_RX_MAX_PACKETS";
+    for (auto bad : {"0", "1", "33", "8x", "-2", "9999999999999", ""}) {
+        setenv(key, bad, 1);
+        try {
+            rx.start_at(2304000);
+            rx._stop();
+            throw std::runtime_error("invalid RX cap accepted");
+        } catch (const std::invalid_argument&) {}
+    }
+    for (auto [cap, expected] : {std::make_pair("8",8u), {"32",23u}, {"4",4u}}) {
+        setenv(key, cap, 1);
+        rx.start_at(2304000);
+        rx._stop();
+        check(observed == expected, "wrong RX batch");
+    }
+    unsetenv(key);
+    const char* budget = "IQTAXI_U230_RT_RX_BATCH_US";
+    setenv(budget, "500", 1);
+    rx.start_at(2304000);
+    rx._stop();
+    check(observed == 12, "23.04 MS/s should hold at most 11 extra packets");
+    setenv(key, "4", 1);
+    rx.start_at(2304000);
+    rx._stop();
+    check(observed == 4, "budget cannot override explicit RX cap");
+    unsetenv(key);
+    for (auto bad : {"0", "1", "500us", "1001", "", "9999999999999"}) {
+        setenv(budget, bad, 1);
+        bool rejected = false;
+        try { rx.start_at(2304000); rx._stop(); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "invalid or infeasible RX budget");
+    }
+    unsetenv(budget);
+}
+#endif
+
+#ifdef __linux__
+static void check_rx_worker_cpu()
+{
+    cpu_set_t original{}, after{};
+    check(!sched_getaffinity(0,sizeof(original),&original),"read test CPU mask");
+    const auto cpu = sched_getcpu();
+    bool pinned = false;
+    u230_rx_streamer rx([&](const auto&,const auto& stop,const auto&,const auto& ready) {
+        cpu_set_t mask{};
+        pinned = !sched_getaffinity(0,sizeof(mask),&mask) &&
+                 CPU_COUNT(&mask)==1 && CPU_ISSET(cpu,&mask);
+        ready({});
+        while (!stop()) std::this_thread::sleep_for(1ms);
+    },[]{return 7680000u;},true,16);
+    const char* key="IQTAXI_U230_RT_RX_CPU";
+    rx.set_rx_enable_chan(1);
+    rx.enable_realtime_rx();
+    setenv(key,"bad",1);
+    rx._start();
+    rx._stop();
+    bool rejected = false;
+    try {rx.start_at(100000);} catch (const std::invalid_argument&) {rejected = true;}
+    check(rejected,"missing timed RX CPU validation");
+    setenv(key,std::to_string(cpu).c_str(),1);
+    rx.start_at(100000);
+    rx._stop();
+    unsetenv(key);
+    check(pinned && !sched_getaffinity(0,sizeof(after),&after) && CPU_EQUAL(&after,&original),
+          "RX affinity must apply only to worker");
+}
+#endif
+
+int main(int argc, char** argv)
 try {
+    if (argc == 2 && std::string(argv[1]) == "--gap-metrics") {
+        check_session_metadata();
+        return 0;
+    }
+#ifdef __linux__
+    check_rx_worker_cpu();
+#endif
+#ifndef _WIN32
+    check_realtime_rx_batch();
+    check_rx_boundaries(7680000, 1, 4, false);
+    check_rx_boundaries(7680000, 1, 4, true);
+    check_rx_boundaries(7680000, 2, 8, true);
+    check_rx_boundaries(3840000, 1, 4, true);
+    check_rx_boundaries(3840000, 1, 2, true, true);
+    check_rx_boundaries(5760000, 1, 3, true, true);
+    check_rx_boundaries(15360000, 3, 8, true);
+    check_rx_boundaries(30720000, 1, 32, true);
+    check_rx_boundaries(7680000, 1, 4, true, true);
+    check_rx_boundaries(7680000, 3, 8, true, true);
+    check_rx_boundaries(30720000, 1, 16, true, true);
+#endif
     // A synchronous consumer must be able to see its first subframe before
     // the next one ends, including rounding up to complete DMA blocks.
     u230_rx_streamer live([](const auto& options, const auto& stop, const auto&, const auto& ready) {
@@ -145,7 +352,20 @@ try {
     live.set_rx_enable_chan(1);
     live.enable_realtime_rx();
     live.start_at(384000);
+    live.set_rx_enable_chan(1);
+    live.set_sample_format(MICRORF_FORMAT_INT16);
+    live.enable_realtime_rx();
+    const auto must_stop = [](auto change) {
+        try { change(); } catch (const std::logic_error&) { return; }
+        throw std::runtime_error("pending RX was reconfigured or restarted");
+    };
+    must_stop([&]{ live.set_rx_enable_chan(2); });
+    must_stop([&]{ live.set_sample_format(MICRORF_FORMAT_FLOAT32); });
+    must_stop([&]{ live._start(); });
+    check(live.awaiting_timed_start(), "repeated settings disturbed pending RX");
     live._stop();
+    check_single_cf32(1);
+    check_single_cf32(2);
     check_dual_cf32();
     check_session_metadata();
     constexpr uint64_t first = 0x1fffffffcULL;

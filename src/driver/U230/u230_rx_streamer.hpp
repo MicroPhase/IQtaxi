@@ -85,6 +85,10 @@ private:
     bool _realtime = false;
     bool _metrics = false;
     u230::Latency _delivery;
+    uint64_t _first_delivered = 0, _next_tick = 0, _delivered = 0, _delivery_gaps = 0;
+    uint64_t _dropped_packets = 0;
+    size_t _peak_packets = 0;
+    bool _gap_reported = false;
     size_t _head = 0, _size = 0, _offset = 0;
     uint64_t _generation = 0;
     api::U230RxTimebase _timebase;

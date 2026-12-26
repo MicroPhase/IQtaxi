@@ -3,7 +3,47 @@
 #include <iostream>
 using namespace sdr::driver::u230;
 static void check(bool v, const char* s) { if (!v) throw std::runtime_error(s); }
+static void check_stop_window()
+{
+    sdr::api::U230RxStreamOptions opts{};
+    opts.packet_count=0;
+    opts.channel_mask=1;
+    opts.timed_start=true;
+    opts.packets_per_dma=2;
+    opts.sample_rate_hz=3840000;
+    RxBatch batch(opts, AlignedRxConsumer{});
+    // 16 slots, one held by the consumer. Every phase must drain a
+    // full 16-packet FPGA queue and one final packet at STOP.
+    check(batch.min_packets(15)==28, "3.84 MS/s aligned ring rejected");
+    check(batch.min_packets(9)==16, "missing last packet space was counted");
+    check(batch.min_packets(10)==18, "safe ring capacity underestimated");
+    check(RxBatch(opts, {}).min_packets(15)==30, "fixed descriptor window changed");
+    // RX32 needs >=33 packets in the remaining 15 descriptors. With 1R1T
+    // and a four-packet cap, 15 PRB must use one descriptor per ms.
+    opts.packets_per_dma=4;
+    for (unsigned rate : {3840000u, 7680000u, 15360000u, 23040000u, 30720000u}) {
+        opts.sample_rate_hz=rate;
+        RxBatch aligned(opts, AlignedRxConsumer{});
+        check(aligned.min_packets(15)==56, "unexpected RX32 aligned STOP budget");
+        unsigned actual=0;
+        for(unsigned i=0;i<15;++i)actual+=aligned.next();
+        check(actual>=33 && actual<=60, "RX32 cannot drain or exceeds descriptor cap");
+    }
+    for (unsigned slots : {9u,10u,15u}) {
+        auto seq=batch;
+        unsigned worst=~0u, total=0;
+        std::deque<unsigned> window;
+        for (unsigned i=0; i<100; ++i) {
+            window.push_back(seq.next());
+            total+=window.back();
+            if (window.size()>slots) {total-=window.front(); window.pop_front();}
+            if (window.size()==slots) worst=std::min(worst,total);
+        }
+        check(worst==batch.min_packets(slots),"incorrect lower bound across descriptor phases");
+    }
+}
 int main() { try {
+ check_stop_window();
  for(unsigned mask: {1u,2u,3u}) {
  const uint64_t step=mask==3?510:1020;
     sdr::api::U230RxStreamOptions options;

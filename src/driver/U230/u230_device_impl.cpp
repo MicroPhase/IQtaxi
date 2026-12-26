@@ -5,10 +5,27 @@
 #include "u230_ad9361_controller.hpp"
 
 #include <stdexcept>
+#include <cstdlib>
 #include <cmath>
 #include <string>
 
 namespace {
+#ifdef IQTAXI_HAS_U230_RX_STOP
+size_t rx_queue_packets()
+{
+    const char* value = std::getenv("IQTAXI_U230_RX_QUEUE_PACKETS");
+    if (!value) return 4096;
+    size_t packets = 0;
+    for (; *value; ++value) {
+        if (*value < '0' || *value > '9' || packets > 3276)
+            throw std::invalid_argument("IQTAXI_U230_RX_QUEUE_PACKETS must be 4096..32768");
+        packets = packets * 10 + size_t(*value - '0');
+    }
+    if (packets < 4096 || packets > 32768)
+        throw std::invalid_argument("IQTAXI_U230_RX_QUEUE_PACKETS must be 4096..32768");
+    return packets;
+}
+#endif
 [[noreturn]] void unsupported(const char* operation)
 {
     throw std::runtime_error(std::string("U230 ") + operation +
@@ -44,7 +61,8 @@ api::rx_streamer::sptr u230_device_impl::get_rx_stream()
         [control = _control](const auto& options, const auto& stop, const auto& consume, const auto& armed) {
             control->receiveRxUntilStoppedWithTimebase(options, stop, std::chrono::milliseconds(1000), consume, armed);
         },
-        [control = _control] { return control->getRfConfiguration().sample_rate_hz; }, caps.paired_mask2, 4096, _stream_lifecycle);
+        [control = _control] { return control->getRfConfiguration().sample_rate_hz; },
+        caps.paired_mask2, rx_queue_packets(), _stream_lifecycle);
     _rx_stream = stream;
     return stream;
 #else

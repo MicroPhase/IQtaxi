@@ -4,6 +4,7 @@
 #include "sdr/api/U230RxStream.hpp"
 #include "u230_iq_protocol.hpp"
 #include "u230_channel_mode.hpp"
+#include "u230_rx_batch.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -62,8 +63,9 @@ api::U230RxStreamReport run_rx_queued_pump(
             stopping = true;
         }
     };
+    RxBatch batch(options, consume);
     const auto post = [&](unsigned slot) {
-        const unsigned packets = open_ended ? options.packets_per_dma : std::min(remaining, options.packets_per_dma);
+        const unsigned packets = open_ended ? batch.next() : std::min(remaining, options.packets_per_dma);
         const unsigned bytes = packets * 4096;
         submit(slot, bytes);
         requests[head++ % depth] = {slot, bytes};
@@ -77,6 +79,9 @@ api::U230RxStreamReport run_rx_queued_pump(
     const unsigned channels = channel_count(options.channel_mask);
     const bool metrics=latency_enabled();
     SessionMetric depth_metric("rx_pending_slots"), gap_metric("rx_reap_gap_us");
+    SessionMetric frame_tail("rx_frame_tail_samples");
+    const unsigned frame_samples = metrics && open_ended && options.timed_start &&
+        options.sample_rate_hz % 1000 == 0 ? options.sample_rate_hz / 1000 : 0;
     int64_t last_reap=0;
     report.software_queue_high_water = pending;
     while (pending) {
@@ -124,6 +129,13 @@ api::U230RxStreamReport run_rx_queued_pump(
             report.samples_per_channel += 1020 / channels;
             report.last_tick = checked_last_tick(header.timestamp,1,1020/channels);
             report.bytes += 4096;
+        }
+        // Count samples after each 1 ms boundary covered by this DMA.
+        // Use validated FPGA ticks, independent of scheduler and clock drift.
+        if (!stopping && frame_samples >= 1020 / channels) {
+            const auto samples = uint64_t(completion.bytes / 4096) * (1020 / channels);
+            for (auto tail = report.samples_per_channel % frame_samples; tail < samples; tail += frame_samples)
+                frame_tail.observe(tail);
         }
         if (consume) consume(data, completion.bytes);
         ++report.dma_count;

@@ -59,9 +59,40 @@ void check_device_time(uhd::usrp::multi_usrp& radio)
     std::cout << "PASS UHD device time delta=" << elapsed << " s\n";
 }
 
+void check_gqrx_tuning(uhd::usrp::multi_usrp& radio)
+{
+    radio.set_rx_rate(61440000);
+    radio.set_rx_bandwidth(56000000);
+    for (double hz : {5843000000., 5844000000., 5843000000.5, 5843000000.}) {
+        const auto result = radio.set_rx_freq(hz, 0);
+        near(result.actual_dsp_freq, 0, 0);
+        near(result.actual_rf_freq, hz, 5);
+        near(radio.get_rx_freq(0), result.actual_rf_freq, 0);
+        near(radio.get_rx_freq(1), result.actual_rf_freq, 0);
+        std::cout << "RX target=" << std::fixed << hz << " actual=" << result.actual_rf_freq
+                  << " residual=" << result.target_dsp_freq << " dsp=" << result.actual_dsp_freq << '\n';
+    }
+    const auto tx = radio.set_tx_freq(5843000000., 0);
+    near(tx.actual_dsp_freq, 0, 0);
+    near(tx.actual_rf_freq, 5843000000., 5);
+    near(radio.get_tx_freq(0), tx.actual_rf_freq, 0);
+    uhd::tune_request_t shift(5842000000.);
+    shift.rf_freq_policy = uhd::tune_request_t::POLICY_NONE;
+    rejected([&]{ radio.set_rx_freq(shift, 0); });
+    rejected([&]{ radio.set_tx_freq(shift, 0); });
+    std::cout << "PASS UHD Gqrx RFPLL readback and unsupported DSP shift\n";
+}
+
 void check_live_gain(uhd::usrp::multi_usrp& radio)
 {
     const std::string gain = "RF";
+    // Gqrx can set gain before a tune, including when rate and bandwidth
+    // match the muted device defaults and won't trigger reconfiguration.
+    radio.set_rx_rate(4000000, 0);
+    radio.set_rx_bandwidth(3000000, 0);
+    const auto initial = radio.get_rx_gain(gain, 0) == 21 ? 22 : 21;
+    radio.set_rx_gain(initial, gain, 0);
+    near(radio.get_rx_gain(gain, 0), initial, 0);
     radio.set_rx_freq(1860000000, 0);
     radio.set_rx_gain(-3, gain, 0);
     radio.set_rx_gain(69, gain, 1);
@@ -71,6 +102,12 @@ void check_live_gain(uhd::usrp::multi_usrp& radio)
     uhd::stream_args_t args("fc32", "sc16");
     args.channels = {0};
     auto rx = radio.get_rx_stream(args);
+    const auto spec = radio.get_rx_subdev_spec();
+    radio.set_rx_subdev_spec(spec);
+    radio.set_rx_subdev_spec(uhd::usrp::subdev_spec_t{});
+    rejected([&] { radio.set_rx_subdev_spec(uhd::usrp::subdev_spec_t("A:B")); });
+    check(radio.get_rx_subdev_spec() == spec, "open stream changed mapping");
+    (void)radio.get_time_now();
     uhd::stream_cmd_t start(uhd::stream_cmd_t::STREAM_MODE_START_CONTINUOUS);
     start.stream_now = true;
     rx->issue_stream_cmd(start);
@@ -82,8 +119,22 @@ void check_live_gain(uhd::usrp::multi_usrp& radio)
         }
         throw std::runtime_error("no RX samples after gain or LO update");
     };
+    uhd::rx_metadata_t before, after;
+    const auto n = rx->recv(samples.data(), samples.size(), before, 1.0, true);
+    check(n && before.has_time_spec && before.error_code == uhd::rx_metadata_t::ERROR_CODE_NONE,
+          "initial RX packet missing");
+    radio.set_rx_subdev_spec(spec);
+    radio.set_rx_rate(4000000, 0);
+    radio.set_rx_bandwidth(3000000, 0);
+    radio.set_rx_freq(1860000000, 0);
+    radio.set_rx_gain(-3, gain, 0);
+    check(rx->recv(samples.data(), samples.size(), after, 1.0, true) && after.has_time_spec &&
+          after.error_code == uhd::rx_metadata_t::ERROR_CODE_NONE &&
+          after.time_spec.to_ticks(4000000) == before.time_spec.to_ticks(4000000) + int64_t(n),
+          "reapplying RX settings interrupted reception");
+    radio.set_rx_bandwidth(2500000, 0);
+    near(radio.get_rx_bandwidth(0), 2500000, 0);
     receive();
-
     radio.set_rx_freq(106512000, 0);
     near(radio.get_rx_gain(gain, 0), -1, 0);
     near(radio.get_rx_gain(gain, 1), 69, 0);
@@ -270,7 +321,13 @@ template<class Scalar> void run(uhd::usrp::multi_usrp& radio, size_t channels, b
     tx_md.has_time_spec = true;
     rejected([&] { tx->send(input_buffers, packet, tx_md, 0.1); });
     tx_md.has_time_spec = false;
-    rejected([&] { tx->send(input_buffers, packet - 1, tx_md, 0.1); });
+    // IQTAXI accepts partial writes. Complete the first packet, then force
+    // padding of a second one; UHD verifies the native playback total on EOB.
+    check(tx->send(input_buffers, packet - 1, tx_md, 0.1) == packet - 1,
+        "partial TX prefix rejected");
+    uhd::tx_metadata_t tail;
+    tail.end_of_burst = true;
+    check(tx->send(input_buffers, 2, tail, 0.1) == 2, "partial TX EOB rejected");
 
     start.stream_now = true;
     const auto issue_rx = [&](const cmd& command) {
@@ -391,6 +448,10 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--clock-only") return 0;
+        if (argc == 2 && std::string(argv[1]) == "--gqrx-tuning") {
+            check_gqrx_tuning(*radio);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--live-gain-only") {
             check_live_gain(*radio);
             return 0;

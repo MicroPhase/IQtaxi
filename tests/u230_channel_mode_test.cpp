@@ -41,6 +41,29 @@ int main() {
     rejected([]{checked_last_tick(0,0,1020);});
     using Clock=std::chrono::steady_clock;
     const auto anchor=Clock::time_point(std::chrono::seconds(1));
+    // Reproduce the 25 PRB case. A 1.522 ms snapshot overlaps the
+    // requested tick even though the returned counter has 6224 ticks left.
+    const auto sample = [&](uint64_t tick, unsigned us){
+        return TxClockSample{tick,anchor,anchor+std::chrono::microseconds(us)};
+    };
+    unsigned calls=0;
+    auto good=tx_launch_sample(803406,7680000,[&]{++calls;return sample(797182,120);});
+    check(good.tick==797182 && calls==1);
+    calls=0;
+    auto refreshed=tx_launch_sample(803406,7680000,[&]{
+        return ++calls==1 ? sample(797182,1522) : sample(801000,100);
+    });
+    check(refreshed.tick==801000 && calls==2);
+    calls=0;
+    rejected([&]{tx_launch_sample(803406,7680000,[&]{
+        return ++calls==1 ? sample(797182,1522) : sample(803406,100);
+    });});
+    check(calls==2);
+    calls=0;
+    rejected([&]{tx_launch_sample(803406,7680000,[&]{++calls; return sample(797182,1522);});});
+    check(calls==2);
+    calls=0;
+    check(tx_launch_sample(0,7680000,[&]{++calls;return sample(797182,1522);}).tick==797182 && calls==1);
     check(checked_startup_deadline(anchor,61440000,61440000)==anchor+std::chrono::seconds(1));
     check(checked_startup_deadline(anchor,3,2)==anchor+std::chrono::milliseconds(1500));
     check(sdr::api::u230ScaleTime(UINT64_MAX, UINT64_MAX, UINT64_MAX) == UINT64_MAX);

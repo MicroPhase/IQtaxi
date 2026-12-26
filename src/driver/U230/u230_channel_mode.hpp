@@ -4,6 +4,7 @@
 #include <chrono>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace sdr { namespace driver { namespace u230 {
 inline bool valid_channel_mask(uint32_t mask) { return mask>=1 && mask<=3; }
@@ -43,6 +44,28 @@ inline std::chrono::steady_clock::time_point checked_startup_deadline(
     if (count > uint64_t(limit) || anchor_count > limit - Rep(count))
         throw std::invalid_argument("U230 TX scheduling interval exceeds host clock horizon");
     return Clock::time_point(Clock::duration(anchor_count + Rep(count)));
+}
+struct TxClockSample {
+    uint64_t tick;
+    std::chrono::steady_clock::time_point before, after;
+};
+
+// The FPGA latch occurs somewhere between the command and the final read.
+// Only refresh a successful but ambiguous sample, never a failed command.
+template<class Snapshot>
+TxClockSample tx_launch_sample(uint64_t first, uint32_t rate, Snapshot snapshot)
+{
+    for (unsigned attempt=0; attempt<2; ++attempt) {
+        const auto s = snapshot();
+        if (!first) return s;
+        if (first <= s.tick)
+            throw std::invalid_argument("TX first timestamp is not in the future: requested=" +
+                std::to_string(first) + " current=" + std::to_string(s.tick) +
+                " rate=" + std::to_string(rate) + " explicit=1");
+        if (s.after < checked_startup_deadline(s.before, first-s.tick, rate)) return s;
+    }
+    throw std::invalid_argument("U230 TX first timestamp overlaps both clock reads: requested=" +
+                                std::to_string(first));
 }
 inline void validate_peer_mode(uint32_t mask,uint32_t rate,bool active,uint32_t peer_mask,uint32_t peer_rate) {
     (void)channel_count(mask);

@@ -18,12 +18,26 @@ public:
     explicit ExclusiveLease(int fpga_id) {
         if (fpga_id < 0) throw std::invalid_argument("U230 FPGA ID must be nonnegative");
         const auto path = "/run/lock/iqtaxi-u230-" + std::to_string(fpga_id) + ".lock";
-        _fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0666);
+        // /run/lock is sticky. With fs.protected_regular, O_CREAT can
+        // reject even root when a different user created the existing lock.
+        // Reuse that inode without O_CREAT; never chmod someone else's file.
+        constexpr int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+        _fd = ::open(path.c_str(), flags | O_CREAT | O_EXCL, 0666);
+        const bool created = _fd >= 0;
+        if (!created && errno == EEXIST)
+            _fd = ::open(path.c_str(), flags);
         if (_fd < 0) {
             const int error = errno;
             throw api::U230AccessError(error, "open U230 control lock " + path);
         }
-        (void)::fchmod(_fd, 0666);
+        struct stat st{};
+        const int rc = ::fstat(_fd, &st);
+        if (rc || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+            const int error = rc ? errno : EINVAL;
+            (void)::close(_fd);
+            throw api::U230AccessError(error, "invalid U230 control lock " + path);
+        }
+        if (created) (void)::fchmod(_fd, 0666);
         if (::flock(_fd, LOCK_EX | LOCK_NB) != 0) {
             const int error = errno;
             (void)::close(_fd);

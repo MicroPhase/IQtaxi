@@ -1,6 +1,8 @@
 #pragma once
 
 #include "sdr/api/U230TxStreamer.hpp"
+#include "u230_live_tx_source.hpp"
+#include "u230_worker.hpp"
 #include <array>
 #include <condition_variable>
 #include <exception>
@@ -50,8 +52,13 @@ private:
                    std::optional<std::chrono::microseconds> timeout,
                    const api::tx_packet_metadata* metadata = nullptr);
     void flush_partial_locked(unsigned channels, unsigned samples_per_packet);
-    void run(const api::U230TxStreamOptions&);
-    bool pull(uint8_t*, size_t);
+    void publish_locked(size_t previous_size);
+    void run(const api::U230TxStreamOptions&, std::optional<u230::WorkerCpus> setup_cpu = std::nullopt);
+    friend struct u230::LiveTxSource;
+    bool pull(uint8_t*, size_t, const u230::LiveTxSource&);
+    unsigned pull_ready(uint8_t*, unsigned, u230::TxPullTiming*, bool* empty_open);
+    u230::TxPolicy _policy = u230::TxPolicy::legacy;
+    bool _auto_tx4 = false;
     size_t channels() const { return _mask == 3 ? 2 : 1; }
 
     Run _run;
@@ -59,11 +66,14 @@ private:
     const bool _mask2;
     const size_t _prefill;
     std::vector<std::array<uint8_t, 4080>> _queue;
+    struct PacketTime { int64_t ready, published; };
+    std::vector<PacketTime> _packet_times;
+    bool _measure = false;
     std::array<uint8_t, 4080> _partial_payload{};
     unsigned _partial_samples = 0;
     std::shared_ptr<std::recursive_mutex> _lifecycle;
     mutable std::mutex _mutex;
-    std::condition_variable _changed;
+    std::condition_variable _data, _space;
     std::thread _worker;
     uint8_t _mask = 3;
     size_t _head = 0, _size = 0;

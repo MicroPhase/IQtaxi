@@ -172,6 +172,11 @@ if(NOT ENABLE_WIN OR ENABLE_U230_PCIE)
     target_link_libraries(u230_rx_streamer_test PRIVATE Threads::Threads)
     add_test(NAME u230_rx_streamer COMMAND u230_rx_streamer_test)
     set_tests_properties(u230_rx_streamer PROPERTIES TIMEOUT 15)
+    add_test(NAME u230_rx_gap_metrics COMMAND u230_rx_streamer_test --gap-metrics)
+    set_tests_properties(u230_rx_gap_metrics PROPERTIES TIMEOUT 15
+        ENVIRONMENT "IQTAXI_U230_LATENCY=1"
+        FAIL_REGULAR_EXPRESSION "rx_delivered .*gaps=[2-9];rx_delivered .*gaps=[1-9][0-9]"
+        PASS_REGULAR_EXPRESSION "rx_delivered first=8589934656 useful=1038 gaps=1 dropped_packets=1 dropped_samples=1020")
 
     add_executable(u230_tx_streamer_test ../../tests/u230_tx_streamer_test.cpp U230/u230_tx_streamer.cpp)
     target_include_directories(u230_tx_streamer_test PRIVATE ${SDR_INCLUDE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
