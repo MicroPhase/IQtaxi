@@ -1,4 +1,5 @@
 #include "../../driver/U230/u230_discovery.hpp"
+#include "../../driver/U230/u230_r1_rate.hpp"
 #include <include/sdr/api/U230RxStreamer.hpp>
 #include <include/sdr/api/DeviceCapabilities.hpp>
 #include <include/sdr/api/U230TxStreamer.hpp>
@@ -20,6 +21,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -144,7 +148,9 @@ struct Session {
     explicit Session(const device_addr_t& args)
     {
         const auto mode = args.get("tx_mode", "rf");
-        if (mode != "rf" && mode != "muted") throw uhd::value_error("U230 tx_mode must be rf or muted");
+        const bool loop = mode == "r1_loopback";
+        if (mode != "rf" && mode != "muted" && !loop)
+            throw uhd::value_error("U230 tx_mode must be rf, muted or r1_loopback");
         rf = mode == "rf";
         device = api::Device::makeDevice("U230_PCIE", args.get("addr", "0"));
         caps = api::queryU230Capabilities(*device);
@@ -154,13 +160,42 @@ struct Session {
         if (!caps || !rx_gain || !tx_attenuation)
             throw uhd::runtime_error("U230 UHD requires a matching IQTAXI library");
         const auto streams = caps->getStreamCapabilities();
+        r1 = (streams.rx_features & 0x10000u) != 0;
+        if (loop && !r1) throw uhd::value_error("R1 loopback requires R1 duplex gateware");
+        if (r1) {
+            // Legacy UHD defaults to RF; R1 must explicitly opt in.
+            rf = rf && args.has_key("tx_mode");
+            r1_duplex = streams.r1_duplex() && streams.tx_source_stop;
+            if (!r1_duplex && (!streams.r1_rx_only() || rf || loop))
+                throw uhd::value_error("U230 R1 RX-only requires matching gateware and tx_mode=muted");
+        }
         channels = streams.paired_mask2 ? 2 : 1;
         rx_spec = tx_spec = subdev_spec_t(channels == 2 ? "A:A A:B" : "A:A");
         api::U230Ad9361Options options;
-        options.sample_rate_hz = quantize(args.cast<double>("master_clock_rate", 4000000),
-            min_rate, max_rate, 1);
-        options.bandwidth_hz = 3000000;
+        options.sample_rate_hz = requested_rate(args.cast<double>("master_clock_rate",
+            r1 ? u230::r1_max_hz : 4000000));
+        options.bandwidth_hz = quantize(args.cast<double>("u230_bandwidth_hz", r1 ? max_bandwidth : 3000000),
+            min_bandwidth, max_bandwidth, 1);
+        // Only on a new, exclusive open. IQTAXI owns DMA settlement and
+        // rejects active streams; never restart a failed live session here.
+        if (auto* recovery = api::queryU230StreamRecovery(*device))
+            recovery->prepareRxRestart();
         caps->initializeRf(options);
+        if (r1) {
+            const auto config = caps->getRfConfiguration();
+            if (config.sample_rate_hz != options.sample_rate_hz || config.tx_enabled)
+                throw uhd::runtime_error("R1 RF readback mismatch");
+            rx_bw = config.rx_bandwidth_hz;
+            // multi_usrp treats an empty TX spec as "auto-select first frontend".
+            // Keep the TX1 control entry even on the original RX-only image.
+            caps->setTimeNow(0);
+            if (loop || rf) {
+                auto* control = dynamic_cast<api::U230R1TxControl*>(device.get());
+                r1_restore = api::queryU230StreamRecovery(*device);
+                if (!control || !r1_restore) throw uhd::runtime_error("R1 TX control unavailable");
+                control->enableR1Tx(loop ? api::U230R1Route::DigitalLoopback : api::U230R1Route::Radio);
+            }
+        }
     }
 
     ~Session()
@@ -176,6 +211,11 @@ struct Session {
                     caps->cancelTimeNextPps();
             } catch (const std::exception& e) { UHD_LOGGER_ERROR("IQTAXI U230") << e.what(); }
         }
+        if (r1_restore) {
+            try { r1_restore->muteRfTx(); }
+            catch (const std::exception& e) { UHD_LOGGER_ERROR("IQTAXI U230") << e.what(); }
+            return;
+        }
         if (!rf) return;
         try {
             auto config = caps->getRfConfiguration();
@@ -190,8 +230,19 @@ struct Session {
     api::U230RxGainControl* rx_gain = nullptr;
     api::U230TxAttenuationControl* tx_attenuation = nullptr;
     api::U230GpsControl* gps = nullptr;
+    api::U230StreamRecovery* r1_restore = nullptr;
     size_t channels = 0;
     bool rf = false;
+    bool r1 = false, r1_duplex = false;
+    double rx_bw = 0;
+    meta_range_t rates() const {
+        return r1 ? meta_range_t(u230::r1_min_hz, u230::r1_max_hz, u230::r1_step_hz)
+                  : meta_range_t(min_rate, max_rate, 1);
+    }
+    double requested_rate(double hz) const {
+        return r1 ? quantize(hz, u230::r1_min_hz, u230::r1_max_hz, u230::r1_step_hz)
+                  : quantize(hz, min_rate, max_rate, 1);
+    }
     std::mutex lifecycle;
     subdev_spec_t rx_spec, tx_spec;
     std::weak_ptr<U230Rx> rx_stream;
@@ -214,6 +265,9 @@ public:
         if (!_metadata) throw uhd::runtime_error("U230 UHD requires an IQTAXI RX streamer with metadata");
         _native->set_rx_enable_chan(mask);
         _native->set_sample_format(format);
+        auto* realtime = dynamic_cast<api::U230RealtimeRx*>(_native.get());
+        if (!realtime) throw uhd::runtime_error("U230 requires IQTAXI realtime RX");
+        realtime->enable_realtime_rx();
     }
 
     ~U230Rx() override
@@ -286,6 +340,14 @@ public:
             if (metadata.timebase.rate_valid) {
                 md.time_spec = device_time(metadata.first_tick, metadata.sample_rate_hz);
                 md.has_time_spec = true;
+                if (_trace_first.load() && _trace_first.exchange(false)) {
+                    const auto current = _session->caps->getTimeContext();
+                    std::fprintf(stderr,"U230_TIME uhd_rx first=%llu now=%llu epoch=%u rate=%u ns=%lld\n",
+                        (unsigned long long)device_ticks(md.time_spec,metadata.sample_rate_hz),
+                        (unsigned long long)current.snapshot.tick,current.snapshot.epoch,current.sample_rate_hz,
+                        (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
+                }
             }
         }
         if (flags & api::RX_FIFO_FLAG_DISCONTINUITY_BEFORE)
@@ -350,6 +412,9 @@ private:
             throw uhd::value_error(e.what());
         }
         _session->rx_mask = _mask;
+        const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+        // A full time CSR snapshot itself costs part of the first TX budget.
+        _trace_first = trace && std::strcmp(trace,"full")==0;
         _active = true;
     }
 
@@ -360,6 +425,7 @@ private:
     uint8_t _mask;
     unsigned _pending_channels = 0;
     std::optional<TimedStart> _pending_start;
+    std::atomic<bool> _trace_first{false};
     std::atomic<bool> _active{false};
 };
 
@@ -367,10 +433,12 @@ class U230Tx final : public uhd::tx_streamer {
 public:
     U230Tx(std::shared_ptr<Session> session, uint8_t mask, uint32_t format)
         : _session(std::move(session)), _native(_session->device->get_tx_stream()),
-          _control(api::queryU230TxStreamer(*_native)), _mask(mask), _format(format)
+          _control(api::queryU230TxStreamer(*_native)),
+          _realtime(dynamic_cast<api::U230RealtimeTx*>(_native.get())), _mask(mask), _format(format)
     {
-        if (!_control) throw uhd::runtime_error("U230 UHD requires a matching IQTAXI TX streamer");
+        if (!_control || !_realtime) throw uhd::runtime_error("U230 UHD requires a matching IQTAXI TX streamer");
         _control->set_channel_mask(mask);
+        _realtime->enable_realtime_tx();
     }
 
     ~U230Tx() override
@@ -389,23 +457,48 @@ public:
         double timeout) override
     {
         const auto wait = std::chrono::microseconds(timeout_us(timeout));
-        if (md.has_time_spec || md.start_of_burst || md.eov_positions_size || (md.end_of_burst && count))
-            throw uhd::value_error("U230 UHD TX supports continuous streaming, not timed or finite bursts");
+        if (md.eov_positions_size)
+            throw uhd::value_error("U230 UHD TX does not support end-of-vector metadata");
         if (!count) {
             if (md.end_of_burst) stop();
             return 0;
         }
         if (buffs.size() != get_num_channels()) throw uhd::value_error("U230 TX buffer count mismatch");
-        const auto mtu = get_max_num_samps();
-        if (count < mtu) throw uhd::value_error("U230 UHD TX requires one or more complete IQ packets");
         const void* buffers[2]{};
         for (size_t i = 0; i < buffs.size(); ++i) {
             if (!buffs[i]) throw uhd::value_error("U230 null TX buffer");
             buffers[i] = buffs[i];
         }
-        if (!_active) start();
-        const auto accepted = _control->send_for({buffers, buffs.size()}, count - count % mtu, _format, wait);
+        uint64_t timestamp = 0;
+        if (md.has_time_spec && _active) {
+            timestamp = device_ticks(md.time_spec, _realtime->timed_sample_rate_hz());
+        } else if (md.has_time_spec) {
+            const auto context = _session->caps->getTimeContext();
+            if (!context.rate_valid || !context.sample_rate_hz)
+                throw uhd::value_error("U230 TX timestamp requires an initialized sample clock");
+            timestamp = device_ticks(md.time_spec, context.sample_rate_hz);
+            const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+            if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full")))
+                std::fprintf(stderr,"U230_TIME uhd_tx target=%llu now=%llu epoch=%u rate=%u ns=%lld\n",
+                    (unsigned long long)timestamp,(unsigned long long)context.snapshot.tick,
+                    context.snapshot.epoch,context.sample_rate_hz,
+                    (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+        if (!_active) {
+            if (md.has_time_spec) _control->set_start_tick(timestamp);
+            start();
+        }
+        api::tx_packet_metadata metadata;
+        metadata.flags_valid = true;
+        metadata.has_time = md.has_time_spec;
+        metadata.start_of_burst = md.start_of_burst;
+        metadata.end_of_burst = md.end_of_burst;
+        metadata.timestamp = timestamp;
+        const auto accepted = _control->send_for_with_metadata(
+            {buffers, buffs.size()}, count, _format, metadata, wait);
         _accepted += accepted;
+        if (md.end_of_burst && accepted == count) stop();
         return accepted;
     }
 
@@ -435,16 +528,24 @@ private:
         std::lock_guard<std::mutex> lock(_session->lifecycle);
         _active = false;
         _session->tx_mask = 0;
-        const auto expected = _accepted;
+        const auto mtu = get_max_num_samps();
+        const auto expected = _accepted ? ((_accepted + mtu - 1) / mtu) * mtu : 0;
         _accepted = 0;
         _native->set_stream_tx_stop();
         if (_control->total_played_samples() != expected)
             throw uhd::runtime_error("U230 TX playback differs from accepted samples");
+        const auto* trace = std::getenv("IQTAXI_U230_TIME_TRACE");
+        if (trace && (!std::strcmp(trace,"1") || !std::strcmp(trace,"full"))) {
+            const auto r = _control->playback_report();
+            std::fprintf(stderr,"U230_TIME tx_verified first=%llu last=%llu played=%llu\n",
+                (unsigned long long)r.first_tick,(unsigned long long)r.last_tick,(unsigned long long)r.samples_per_channel);
+        }
     }
 
     std::shared_ptr<Session> _session;
     api::tx_streamer::sptr _native;
     api::U230TxStreamer* _control;
+    api::U230RealtimeTx* _realtime;
     uint8_t _mask;
     uint32_t _format;
     bool _active = false;
@@ -467,7 +568,7 @@ public:
         _tree->create<uhd::usrp::mboard_eeprom_t>(board / "eeprom").set(id);
         if (args.has_key("build_id")) _tree->create<std::string>(board / "fpga_version").set(args["build_id"]);
         _tree->create<bool>(board / "auto_tick_rate").set(false);
-        _tree->create<meta_range_t>(board / "tick_rate/range").set(meta_range_t(min_rate, max_rate, 1));
+        _tree->create<meta_range_t>(board / "tick_rate/range").set(_session->rates());
         rate_property(board / "tick_rate");
         add_clock_source(board, args);
         add_time_source(board, args);
@@ -520,13 +621,13 @@ public:
             });
         for (const auto direction : {"rx", "tx"}) add_direction(board, direction);
 
-        // Apply maximum TX attenuation and never start playback during open.
-        if (_session->rf) {
-            auto config = _session->caps->getRfConfiguration();
-            config.tx_enabled = true;
-            config.tx_attenuation_mdB.fill(89750);
-            _session->caps->configureRf(config);
-        }
+        if (_session->r1) return; // R1 initialization already selected MGC and the requested route.
+        // IQTAXI selects manual RX gain in configureRf, not initializeRf.
+        // A muted receiver may set gain before its first rate or LO change.
+        auto config = _session->caps->getRfConfiguration();
+        config.tx_enabled = _session->rf;
+        config.tx_attenuation_mdB.fill(89750);
+        _session->caps->configureRf(config);
     }
 
     uhd::rx_streamer::sptr get_rx_stream(const uhd::stream_args_t& args) override
@@ -543,6 +644,7 @@ public:
     uhd::tx_streamer::sptr get_tx_stream(const uhd::stream_args_t& args) override
     {
         std::lock_guard<std::mutex> lock(_session->lifecycle);
+        if (_session->r1 && !_session->r1_duplex) throw uhd::value_error("U230 R1 is RX-only");
         if (_session->tx_owned) throw uhd::runtime_error("U230 already has a TX streamer");
         const auto mask = channel_mask(args.channels, _session->tx_spec, _session->channels);
         auto stream = std::make_shared<U230Tx>(_session, mask, sample_format(args));
@@ -615,8 +717,15 @@ private:
         _tree->create<double>(path).set_publisher([s = _session] { return s->device->getSampleRate(); })
             .set_coercer([s = _session](double value) {
                 std::lock_guard<std::mutex> lock(s->lifecycle);
-                s->device->setSampleRate(quantize(value, min_rate, max_rate, 1));
-                return s->device->getSampleRate();
+                const auto requested = s->requested_rate(value);
+                auto config = s->caps->getRfConfiguration();
+                if (config.sample_rate_hz == requested) return requested;
+                config.sample_rate_hz = requested;
+                const auto applied = s->caps->configureRf(config);
+                if (std::getenv("IQTAXI_U230_TIME_TRACE"))
+                    std::fprintf(stderr, "U230_RF_RATE rate=%u rx_bw=%u tx_bw=%u\n",
+                        applied.sample_rate_hz, applied.rx_bandwidth_hz, applied.tx_bandwidth_hz);
+                return static_cast<double>(applied.sample_rate_hz);
             });
     }
 
@@ -632,12 +741,15 @@ private:
             return tx ? s->tx_spec : s->rx_spec;
         }).set_coercer([s, tx, defaults](const subdev_spec_t& value) {
                 std::lock_guard<std::mutex> lock(s->lifecycle);
-                if (tx ? s->tx_owned : s->rx_owned)
-                    throw uhd::value_error("U230 subdevice selection requires closing the streamer");
                 const auto spec = value.empty() ? defaults : value;
                 std::vector<size_t> logical;
                 for (size_t i = 0; i < spec.size(); ++i) logical.push_back(i);
                 channel_mask(logical, spec, s->channels);
+                // Only a different mapping invalidates an open streamer's mask.
+                const auto& current = tx ? s->tx_spec : s->rx_spec;
+                if (spec == current) return spec;
+                if (tx ? s->tx_owned : s->rx_owned)
+                    throw uhd::value_error("U230 subdevice selection requires closing the streamer");
                 (tx ? s->tx_spec : s->rx_spec) = spec;
                 return spec;
             });
@@ -667,13 +779,15 @@ private:
                         stream->issue_channel_command(cmd, channel);
                     });
             }
-            _tree->create<meta_range_t>(dsp / "rate/range").set(meta_range_t(min_rate, max_rate, 1));
+            _tree->create<meta_range_t>(dsp / "rate/range").set(s->rates());
             rate_property(dsp / "rate/value");
             _tree->create<meta_range_t>(dsp / "freq/range").set(meta_range_t(0.0, 0.0));
             _tree->create<double>(dsp / "freq/value").set(0).set_coercer([](double offset) {
-                // AUTO tuning may try to correct up to one LO quantization step.
-                if (!std::isfinite(offset) || std::abs(offset) > 2.0)
-                    throw uhd::value_error("U230 does not support DSP frequency offsets");
+                // UHD AUTO writes the difference between LO readback and
+                // target here. Report zero DSP and preserve the real RF LO.
+                if (!std::isfinite(offset) || std::abs(offset) > api::u230_max_lo_residual_hz)
+                    throw uhd::value_error("U230 does not support DSP frequency offsets: requested "
+                        + std::to_string(offset) + " Hz");
                 return 0.0;
             });
             const auto fe = board / "dboards" / "A" / (direction + "_frontends") / (channel ? "B" : "A");
@@ -684,7 +798,7 @@ private:
     void add_frontend(const fs_path& fe, bool tx, size_t channel)
     {
         const auto s = _session;
-        _tree->create<std::string>(fe / "name").set("U230 AD9361");
+        _tree->create<std::string>(fe / "name").set(tx && s->r1 && !s->r1_duplex ? "U230 TX disabled (R1 RX-only)" : "U230 AD9361");
         _tree->create<std::string>(fe / "connection").set("IQ");
         const std::string antenna = tx ? "TX" : "RX";
         _tree->create<std::vector<std::string>>(fe / "antenna/options").set({antenna});
@@ -697,17 +811,23 @@ private:
         _tree->create<meta_range_t>(fe / "freq/range").set(meta_range_t(band.minimum, band.maximum, band.step));
         _tree->create<double>(fe / "freq/value").set_publisher([s, tx, channel] {
             return tx ? s->device->get_tx_freq(channel) : s->device->get_rx_freq(channel);
-        }).set_coercer([s, tx, channel, band](double value) {
+        }).set_coercer([s, tx, band](double value) {
             std::lock_guard<std::mutex> lock(s->lifecycle);
             const auto hz = quantize(value, band.minimum, band.maximum, band.step);
-            if (tx) {
-                s->device->set_tx_freq(hz, channel);
-                return s->device->get_tx_freq(channel);
-            }
-            s->device->set_rx_freq(hz, channel);
-            return s->device->get_rx_freq(channel);
+            auto config = s->caps->getRfConfiguration();
+            if (tx && s->r1 && !s->rf) throw uhd::value_error("U230 R1 TX LO requires explicit RF mode");
+            auto& lo = tx ? config.tx_lo_hz : config.rx_lo_hz;
+            if (lo == hz) return hz;
+            lo = hz;
+            const auto applied = s->caps->configureRf(config);
+            if (s->r1 && std::getenv("IQTAXI_U230_TIME_TRACE"))
+                std::fprintf(stderr, "U230_R1_TUNE lo=%llu gain=%d rate=%u active=%d\n",
+                    (unsigned long long)applied.rx_lo_hz, applied.rx_gain_db[0],
+                    applied.sample_rate_hz, int(s->rx_mask != 0));
+            return static_cast<double>(tx ? applied.tx_lo_hz : applied.rx_lo_hz);
         });
-        _tree->create<meta_range_t>(fe / "bandwidth/range").set(meta_range_t(min_bandwidth, max_bandwidth, 1));
+        _tree->create<meta_range_t>(fe / "bandwidth/range").set(s->r1 ?
+            meta_range_t(s->rx_bw, s->rx_bw) : meta_range_t(min_bandwidth, max_bandwidth, 1));
         _tree->create<double>(fe / "bandwidth/value").set_publisher([s, tx] {
             const auto config = s->caps->getRfConfiguration();
             return tx ? config.tx_bandwidth_hz : config.rx_bandwidth_hz;
@@ -715,9 +835,11 @@ private:
             std::lock_guard<std::mutex> lock(s->lifecycle);
             auto config = s->caps->getRfConfiguration();
             auto& bw = tx ? config.tx_bandwidth_hz : config.rx_bandwidth_hz;
-            bw = quantize(value, min_bandwidth, max_bandwidth, 1);
+            const auto requested = quantize(value, min_bandwidth, max_bandwidth, 1);
+            if (bw == requested) return requested;
+            bw = requested;
             const auto applied = s->caps->configureRf(config);
-            return tx ? applied.tx_bandwidth_hz : applied.rx_bandwidth_hz;
+            return static_cast<double>(tx ? applied.tx_bandwidth_hz : applied.rx_bandwidth_hz);
         });
         const auto gain = fe / "gains/RF";
         _tree->create<meta_range_t>(gain / "range").set_publisher([s, tx, channel] {
@@ -731,13 +853,22 @@ private:
             std::lock_guard<std::mutex> lock(s->lifecycle);
             if (!tx) {
                 if (!std::isfinite(value)) throw uhd::value_error("U230 RX gain must be finite");
-                const auto range = rx_gain_range(s->device->get_rx_freq(channel));
+                const auto current = s->caps->getRfConfiguration();
+                const auto range = rx_gain_range(current.rx_lo_hz);
                 // A named gain slider may still use the previous band's range.
                 const auto requested = quantize(std::clamp(value, range.start(), range.stop()),
                     range.start(), range.stop(), range.step());
-                return s->rx_gain->setRxGain(channel, requested);
+                if (current.rx_gain_db[channel] == static_cast<int32_t>(requested))
+                    return requested;
+                const auto applied = s->rx_gain->setRxGain(channel, requested);
+                if (s->r1 && std::getenv("IQTAXI_U230_TIME_TRACE"))
+                    std::fprintf(stderr, "U230_R1_GAIN gain=%d active=%d\n", int(applied), int(s->rx_mask != 0));
+                return applied;
             }
-            if (!s->rf && value != -89.75) throw uhd::value_error("U230 muted TX keeps maximum attenuation");
+            if (!s->rf) {
+                if (!std::isfinite(value)) throw uhd::value_error("U230 muted TX gain must be finite");
+                return -89.75;
+            }
             const auto mdB = uint32_t(-quantize(value, -89.75, 0, 0.25) * 1000);
             const auto applied = s->tx_attenuation->setTxAttenuation(channel, mdB);
             return -double(applied) / 1000.0;

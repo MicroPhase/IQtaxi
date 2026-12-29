@@ -1,6 +1,7 @@
 #include "ExtIO_Types.h"
 
 #include "include/sdr/api/Device.hpp"
+#include "include/sdr/api/DeviceCapabilities.hpp"
 #include "src/driver/transport/local_regs.hpp"
 
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <queue>
 #include <mutex>
 #include <string>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -24,6 +26,7 @@
 #  endif
 #  include <process.h>
 #  include <windows.h>
+#  include "u230_extio_panel.h"
 #endif
 
 using sdr::api::Device;
@@ -35,6 +38,8 @@ constexpr size_t kMaxUdpPacketSamples = (1472u - 16u) / 4u;
 // HDSDR needs large blocks. 512 @ 15.36 Msps => ~30k callbacks/s and eventually
 // freezes/crashes. Keep a multiple of 512 (ExtIO rule). HackRF uses ~131072.
 constexpr size_t kCallbackIqPairs = 2048u;
+constexpr size_t kU230CallbackIqPairs = 16384u;
+constexpr uint64_t kU230MinLoHz = 70000000u;
 constexpr uint64_t kDefaultLoHz = 100000000ull;
 constexpr uint32_t kDefaultRxGain = 40u;
 constexpr size_t kNumCallbackBuffers = 4u;
@@ -133,8 +138,12 @@ constexpr DeviceCaps kE206Caps = {
     42u,
 };
 
+constexpr double kU230SampleRates[] = {3840000.0, 7680000.0, 15360000.0};
+constexpr DeviceCaps kU230Caps = {kU230SampleRates, 3, 3840000.0, 0u, 62u};
+
 const DeviceCaps& caps_for_device(const std::string& name)
 {
+    if (name == "U230_PCIE") return kU230Caps;
     if (name.find("E200") != std::string::npos ||
         name.find("e200") != std::string::npos) {
         return kE200Caps;
@@ -190,6 +199,7 @@ struct ExtioState {
     std::atomic<uint32_t> sample_rate_hz{15360000u};
     std::atomic<uint64_t> lo_hz{kDefaultLoHz};
     std::atomic<uint32_t> rx_gain{kDefaultRxGain};
+    uint32_t u230_bandwidth_hz = 0;
     std::atomic<int> sample_rate_idx{3};
     std::atomic<int> atten_idx{40};
 
@@ -214,6 +224,7 @@ struct ExtioState {
 #endif
     std::atomic<bool> stop_rx{false};
     std::atomic<bool> stop_cb{false};
+    std::atomic<bool> rx_failed{false};
 
     // Decouple RX (network) thread from HDSDR callback thread.
     // RX fills a block and enqueues an index; cb thread calls deliver_iq().
@@ -224,6 +235,9 @@ struct ExtioState {
     std::array<std::vector<int16_t>, kNumCallbackBuffers> cb_buffers;
 
     std::string host_name;
+
+    bool u230() const { return caps == &kU230Caps; }
+    size_t callback_pairs() const { return u230() ? kU230CallbackIqPairs : kCallbackIqPairs; }
 };
 
 ExtioState& state()
@@ -261,6 +275,8 @@ bool on_cb_thread(const ExtioState& st)
 void log_msg(const char* msg)
 {
 #ifdef _WIN32
+    static std::mutex log_mutex;
+    std::lock_guard<std::mutex> lock(log_mutex);
     char path[MAX_PATH];
     DWORD n = GetTempPathA(MAX_PATH, path);
     static constexpr char kLogFile[] = "ExtIO_ANTSDR.log";
@@ -304,30 +320,43 @@ void notify_status(int status)
     cb(-1, status, 0.0f, nullptr);
 }
 
-void deliver_iq(pfnExtIOCallback cb, int16_t* iq)
+void deliver_iq(pfnExtIOCallback cb, size_t pairs, int16_t* iq)
 {
     // Never skip IQ delivery — a stuck reentrancy guard previously caused
     // "waterfall still moves but spectrum frozen" after a while.
     HostCallbackGuard guard;
-    cb(static_cast<int>(kCallbackIqPairs), 0, 0.0f, iq);
+    cb(static_cast<int>(pairs), 0, 0.0f, iq);
 }
 
 std::string env_or(const char* key, const char* fallback)
 {
+#ifdef _WIN32
+    const auto size = GetEnvironmentVariableA(key, nullptr, 0);
+    if (!size) return fallback;
+    std::string value(size, '\0');
+    const auto length = GetEnvironmentVariableA(key, value.data(), size);
+    if (!length || length >= size) return fallback;
+    value.resize(length);
+    return value;
+#else
     const char* value = std::getenv(key);
     if (value == nullptr || value[0] == '\0') {
         return fallback;
     }
     return value;
+#endif
 }
 
 void apply_defaults_from_env(ExtioState& st)
 {
     st.device_name = env_or("IQTAXI_EXTIO_DEVICE", "E206");
-    st.addr = env_or("IQTAXI_EXTIO_ADDR", "192.168.1.10");
+    if (st.device_name == "U230" || st.device_name == "u230" || st.device_name == "u230_pcie")
+        st.device_name = "U230_PCIE";
     st.caps = &caps_for_device(st.device_name);
+    st.addr = env_or("IQTAXI_EXTIO_ADDR", st.u230() ? "0" : "192.168.1.10");
     st.sample_rate_idx.store(find_sample_rate_idx(*st.caps, st.caps->default_sample_rate));
     st.sample_rate_hz.store(static_cast<uint32_t>(st.caps->default_sample_rate));
+    st.u230_bandwidth_hz = 0;
     const uint32_t gain = clamp_gain(*st.caps, kDefaultRxGain);
     st.rx_gain.store(gain);
     st.atten_idx.store(static_cast<int>(gain - st.caps->gain_min));
@@ -337,6 +366,36 @@ bool configure_rf_locked(ExtioState& st)
 {
     if (!st.device) {
         return false;
+    }
+    if (st.u230()) {
+        auto& device = *st.device;
+        auto* caps = sdr::api::queryU230Capabilities(device);
+        if (!caps) throw std::runtime_error("U230 PCIe backend unavailable in this build");
+        auto config = sdr::api::U230RfConfiguration{};
+        config.sample_rate_hz = st.sample_rate_hz.load();
+        config.rx_lo_hz = st.lo_hz.load();
+        config.rx_bandwidth_hz = st.u230_bandwidth_hz && st.u230_bandwidth_hz < config.sample_rate_hz
+            ? st.u230_bandwidth_hz : config.sample_rate_hz;
+        config.tx_bandwidth_hz = config.sample_rate_hz;
+        config.rx_gain_db[0] = static_cast<int32_t>(st.rx_gain.load());
+        if (!st.opened) {
+            if (auto* recovery = sdr::api::queryU230StreamRecovery(device)) recovery->prepareRxRestart();
+            sdr::api::U230Ad9361Options init;
+            init.sample_rate_hz = config.sample_rate_hz;
+            init.bandwidth_hz = config.tx_bandwidth_hz;
+            init.rx_lo_hz = config.rx_lo_hz;
+            caps->initializeRf(init);
+        } else {
+            const auto before = caps->getRfConfiguration();
+            if (before.sample_rate_hz == config.sample_rate_hz && before.rx_lo_hz == config.rx_lo_hz &&
+                before.rx_bandwidth_hz == config.rx_bandwidth_hz && before.rx_gain_db[0] == config.rx_gain_db[0] &&
+                !before.tx_enabled)
+                return true;
+        }
+        const auto applied = caps->configureRf(config);
+        if (applied.sample_rate_hz != config.sample_rate_hz || applied.tx_enabled)
+            throw std::runtime_error("U230 ExtIO RF readback did not match the requested RX settings");
+        return true;
     }
     st.device->set_channel_enable(1u);
     st.device->set_dma_mode(0u);
@@ -373,11 +432,13 @@ void apply_pending_rf_updates()
 
     try {
         if (do_lo) {
-            device->set_rx_freq(lo, 1);
+            device->set_rx_freq(lo, st.u230() ? 0 : 1);
         }
         if (do_gain) {
-            device->set_rx_gain(gain, 1);
+            device->set_rx_gain(gain, st.u230() ? 0 : 1);
         }
+    } catch (const std::exception& error) {
+        log_msg(error.what());
     } catch (...) {
     }
 }
@@ -387,13 +448,30 @@ void stop_stream_resources_locked(ExtioState& st)
     st.running = false;
     if (st.rx_stream) {
         try {
-            uint64_t stop_timestamp = 0;
-            st.rx_stream->set_recv_param(STREAM_MODE, kCallbackIqPairs, stop_timestamp, 0, 1);
-            st.rx_stream->set_rx_mode_exit();
-        } catch (...) {
+            if (st.u230()) st.rx_stream->_stop();
+            else {
+                uint64_t stop_timestamp = 0;
+                st.rx_stream->set_recv_param(STREAM_MODE, kCallbackIqPairs, stop_timestamp, 0, 1);
+                st.rx_stream->set_rx_mode_exit();
+            }
+        } catch (const std::exception& error) {
+            st.rx_failed = true;
+            log_msg(error.what());
         }
         st.rx_stream.reset();
     }
+}
+
+void prepare_stream_locked(ExtioState& st)
+{
+    st.rx_stream = st.device->get_rx_stream();
+    if (!st.rx_stream) throw std::runtime_error("ExtIO RX streamer unavailable");
+    if (st.u230()) {
+        if (auto* recovery = sdr::api::queryU230StreamRecovery(*st.device)) recovery->prepareRxRestart();
+        st.rx_stream->set_rx_enable_chan(1u);
+        st.rx_stream->_start();
+    }
+    st.rx_failed = false;
 }
 
 void rx_worker();
@@ -481,7 +559,7 @@ bool start_cb_thread(ExtioState& st)
         }
         for (size_t i = 0; i < kNumCallbackBuffers; ++i) {
             auto& b = st.cb_buffers[i];
-            b.resize(kCallbackIqPairs * 2u);
+            b.resize(st.callback_pairs() * 2u);
             st.cb_free_indices.push(i);
         }
     }
@@ -558,7 +636,7 @@ bool start_cb_thread(ExtioState& st)
         }
         for (size_t i = 0; i < kNumCallbackBuffers; ++i) {
             auto& b = st.cb_buffers[i];
-            b.resize(kCallbackIqPairs * 2u);
+            b.resize(st.callback_pairs() * 2u);
             st.cb_free_indices.push(i);
         }
     }
@@ -626,7 +704,7 @@ void callback_worker()
             cb = st.callback;
         }
         if (cb) {
-            deliver_iq(cb, st.cb_buffers[buf_idx].data());
+            deliver_iq(cb, st.callback_pairs(), st.cb_buffers[buf_idx].data());
         }
 
         {
@@ -643,14 +721,15 @@ void rx_worker()
     auto& st = state();
     log_msg("rx_worker start");
 
-    std::vector<int16_t> iq(kCallbackIqPairs * 2u);
-    std::vector<int16_t> recv_buf(kCallbackIqPairs * 2u);
+    const auto pairs = st.callback_pairs();
+    std::vector<int16_t> iq(pairs * 2u);
+    std::vector<int16_t> recv_buf(pairs * 2u);
     std::vector<void*> buffs{recv_buf.data()};
     size_t filled = 0u;
     uint64_t blocks = 0u;
     uint32_t zero_reads = 0u;
 
-    {
+    if (!st.u230()) {
         std::lock_guard<std::mutex> lock(st.mutex);
         if (!st.rx_stream) {
             log_msg("rx_worker abort: no stream");
@@ -683,8 +762,13 @@ void rx_worker()
         uint64_t timestamp = 0;
         size_t received = 0;
         try {
-            received = rx->recv(buffs, kCallbackIqPairs - filled, timestamp, MICRORF_FORMAT_INT16);
-        } catch (...) {
+            received = rx->recv(buffs, pairs - filled, timestamp, MICRORF_FORMAT_INT16);
+        } catch (const std::exception& error) {
+            if (st.u230()) {
+                st.rx_failed = true;
+                log_msg(error.what());
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
@@ -695,22 +779,31 @@ void rx_worker()
             if (zero_reads >= 50u) {
                 zero_reads = 0u;
                 filled = 0u;
+                if (st.u230()) {
+                    st.rx_failed = true;
+                    log_msg("U230 RX timed out waiting for IQ samples");
+                    break;
+                }
                 recover_rx_stream(rx);
             }
             continue;
         }
         zero_reads = 0u;
 
-        if (received > (kCallbackIqPairs - filled)) {
-            received = kCallbackIqPairs - filled;
+        if (received > pairs - filled) {
+            received = pairs - filled;
         }
 
+        if (st.u230()) {
+            // The U230 CS16 streamer returns sign-extended 12-bit ADC values.
+            for (size_t i = 0; i < received * 2u; ++i) recv_buf[i] = static_cast<int16_t>(recv_buf[i] * 16);
+        }
         std::memcpy(iq.data() + filled * 2u,
                     recv_buf.data(),
                     received * 2u * sizeof(int16_t));
         filled += received;
 
-        if (filled < kCallbackIqPairs) {
+        if (filled < pairs) {
             continue;
         }
 
@@ -729,7 +822,7 @@ void rx_worker()
         if (have_buf) {
             std::memcpy(st.cb_buffers[buf_idx].data(),
                         iq.data(),
-                        kCallbackIqPairs * 2u * sizeof(int16_t));
+                        pairs * 2u * sizeof(int16_t));
             {
                 std::lock_guard<std::mutex> lock(st.cb_mutex);
                 st.cb_filled_indices.push(buf_idx);
@@ -750,6 +843,101 @@ void rx_worker()
 }
 
 } // namespace
+
+#ifdef _WIN32
+namespace u230_extio {
+double sample_rate(int index)
+{
+    return index >= 0 && index < kU230Caps.sample_rate_count ? kU230Caps.sample_rates[index] : 0;
+}
+
+bool read_settings(RxSettings& settings)
+{
+    auto& st = state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    settings = {st.lo_hz.load(), static_cast<int>(st.rx_gain.load()), st.sample_rate_idx.load(),
+                st.u230_bandwidth_hz ? st.u230_bandwidth_hz : st.sample_rate_hz.load()};
+    if (!st.opened || !st.device) return false;
+    auto* caps = sdr::api::queryU230Capabilities(*st.device);
+    if (!caps) return false;
+    const auto applied = caps->getRfConfiguration();
+    settings = {applied.rx_lo_hz, applied.rx_gain_db[0],
+                find_sample_rate_idx(kU230Caps, applied.sample_rate_hz), applied.rx_bandwidth_hz};
+    return true;
+}
+
+void apply_settings(const RxSettings& settings)
+{
+    auto& st = state();
+    const auto rate = static_cast<uint32_t>(sample_rate(settings.rate_index));
+    bool restart;
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (!st.u230() || !st.opened || !st.device) throw std::runtime_error("Open U230 in HDSDR first.");
+        if (!st.rx_failed && st.sample_rate_hz == rate && st.lo_hz == settings.lo_hz &&
+            st.rx_gain == static_cast<uint32_t>(settings.gain_db) &&
+            (st.u230_bandwidth_hz ? st.u230_bandwidth_hz : rate) == settings.bandwidth_hz)
+            return;
+        restart = st.running;
+    }
+    if (restart) {
+        join_rx_thread(st);
+        join_cb_thread(st);
+    }
+    bool changed_rate = false, changed_lo = false, changed_gain = false;
+    try {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        stop_stream_resources_locked(st);
+        if (st.rx_failed) throw std::runtime_error("RX did not stop cleanly. Reopen U230 to recover.");
+        auto* caps = sdr::api::queryU230Capabilities(*st.device);
+        if (!caps) throw std::runtime_error("U230 RF control is unavailable.");
+        auto config = caps->getRfConfiguration();
+        changed_rate = config.sample_rate_hz != rate;
+        changed_lo = config.rx_lo_hz != settings.lo_hz;
+        changed_gain = config.rx_gain_db[0] != settings.gain_db;
+        config.sample_rate_hz = rate;
+        config.rx_lo_hz = settings.lo_hz;
+        config.rx_gain_db[0] = settings.gain_db;
+        config.rx_bandwidth_hz = settings.bandwidth_hz;
+        config.tx_bandwidth_hz = rate;
+        config.tx_enabled = false;
+        const auto actual = caps->configureRf(config);
+        st.sample_rate_hz = actual.sample_rate_hz;
+        st.sample_rate_idx = find_sample_rate_idx(kU230Caps, actual.sample_rate_hz);
+        st.lo_hz = actual.rx_lo_hz;
+        st.rx_gain = static_cast<uint32_t>(actual.rx_gain_db[0]);
+        st.atten_idx = actual.rx_gain_db[0];
+        st.u230_bandwidth_hz = actual.rx_bandwidth_hz;
+        st.pending_lo = st.pending_gain = false;
+        if (restart) {
+            prepare_stream_locked(st);
+            st.running = true;
+        }
+        char detail[160];
+        std::snprintf(detail, sizeof(detail), "U230 RX1 applied LO=%llu Hz gain=%d dB rate=%u Hz bandwidth=%u Hz",
+                      static_cast<unsigned long long>(actual.rx_lo_hz), actual.rx_gain_db[0],
+                      actual.sample_rate_hz, actual.rx_bandwidth_hz);
+        log_msg(detail);
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        stop_stream_resources_locked(st);
+        st.rx_failed = true;
+        throw;
+    }
+    if (restart && (!start_rx_thread(st) || !start_cb_thread(st))) {
+        join_rx_thread(st);
+        join_cb_thread(st);
+        std::lock_guard<std::mutex> lock(st.mutex);
+        stop_stream_resources_locked(st);
+        st.rx_failed = true;
+        throw std::runtime_error("U230 settings applied, but RX could not restart.");
+    }
+    if (changed_rate) notify_status(extHw_Changed_SampleRate);
+    if (changed_lo) notify_status(extHw_Changed_LO);
+    if (changed_gain) notify_status(extHw_Changed_ATTENUATOR);
+}
+}
+#endif
 
 EXTIO_EXPORT bool EXTIO_CALL InitHW(char *name, char *model, int &hwtype)
 {
@@ -791,23 +979,27 @@ EXTIO_EXPORT bool EXTIO_CALL OpenHW(void)
             log_msg("OpenHW configure_rf failed");
             return false;
         }
+        st.rx_failed = false;
         st.opened = true;
         {
             const std::string opened =
                 std::string("OpenHW ok ") +
-                sdr::api::e100_display_name(st.device->get_profile());
+                (st.u230() ? "U230 PCIe RX1" : sdr::api::e100_display_name(st.device->get_profile()));
             log_msg(opened.c_str());
         }
         return true;
-    } catch (...) {
+    } catch (const std::exception& error) {
         st.device.reset();
-        log_msg("OpenHW exception");
+        log_msg(error.what());
         return false;
     }
 }
 
 EXTIO_EXPORT void EXTIO_CALL CloseHW(void)
 {
+#ifdef _WIN32
+    u230_extio::hide_panel();
+#endif
     auto& st = state();
     {
         std::lock_guard<std::mutex> lock(st.mutex);
@@ -837,44 +1029,40 @@ EXTIO_EXPORT int EXTIO_CALL StartHW(long extLOfreq)
         }
 
         try {
-            if (extLOfreq > 0) {
-                st.lo_hz.store(static_cast<uint64_t>(extLOfreq));
+            if (extLOfreq > 0 && (!st.u230() || uint64_t(extLOfreq) >= kU230MinLoHz)) {
+                const uint64_t lo = static_cast<uint64_t>(extLOfreq);
+                st.lo_hz.store(st.u230() ? lo & ~uint64_t(1) : lo);
             }
             configure_rf_locked(st);
-            st.rx_stream = st.device->get_rx_stream();
-            if (!st.rx_stream) {
-                return 0;
-            }
+            prepare_stream_locked(st);
 
             st.pending_lo.store(false);
             st.pending_gain.store(false);
             st.running = true;
-        } catch (...) {
-            st.rx_stream.reset();
-            st.running = false;
+        } catch (const std::exception& error) {
+            log_msg(error.what());
+            stop_stream_resources_locked(st);
             return 0;
         }
     }
 
     if (!start_rx_thread(st)) {
         std::lock_guard<std::mutex> lock(st.mutex);
-        st.rx_stream.reset();
-        st.running = false;
+        stop_stream_resources_locked(st);
         log_msg("StartHW thread failed");
         return 0;
     }
 
     // Start callback thread after RX thread is ready.
     if (!start_cb_thread(st)) {
-        std::lock_guard<std::mutex> lock(st.mutex);
         join_rx_thread(st);
-        st.rx_stream.reset();
-        st.running = false;
+        std::lock_guard<std::mutex> lock(st.mutex);
+        stop_stream_resources_locked(st);
         log_msg("StartHW cb thread failed");
         return 0;
     }
     log_msg("StartHW ok");
-    return static_cast<int>(kCallbackIqPairs);
+    return static_cast<int>(st.callback_pairs());
 }
 
 EXTIO_EXPORT void EXTIO_CALL StopHW(void)
@@ -910,7 +1098,9 @@ EXTIO_EXPORT int EXTIO_CALL SetHWLO(long extLOfreq)
         return -1;
     }
 
-    const uint64_t new_lo = static_cast<uint64_t>(extLOfreq);
+    const uint64_t requested_lo = static_cast<uint64_t>(extLOfreq);
+    if (st.u230() && requested_lo < kU230MinLoHz) return static_cast<int>(kU230MinLoHz);
+    const uint64_t new_lo = st.u230() ? requested_lo & ~uint64_t(1) : requested_lo;
     const uint64_t old_lo = st.lo_hz.exchange(new_lo);
     if (new_lo == old_lo) {
         return 0;
@@ -924,11 +1114,12 @@ EXTIO_EXPORT int EXTIO_CALL SetHWLO(long extLOfreq)
     try {
         std::lock_guard<std::mutex> lock(st.mutex);
         if (st.device) {
-            st.device->set_rx_freq(new_lo, 1);
+            st.device->set_rx_freq(new_lo, st.u230() ? 0 : 1);
         }
         st.pending_lo.store(false);
         return 0;
     } catch (...) {
+        if (st.u230()) st.lo_hz.store(old_lo);
         return 1;
     }
 }
@@ -951,6 +1142,7 @@ EXTIO_EXPORT int EXTIO_CALL GetStatus(void)
 {
     auto& st = state();
     std::lock_guard<std::mutex> lock(st.mutex);
+    if (st.rx_failed) return extHw_ERROR;
     if (st.running) {
         return extHw_RUNNING;
     }
@@ -962,10 +1154,16 @@ EXTIO_EXPORT int EXTIO_CALL GetStatus(void)
 
 EXTIO_EXPORT void EXTIO_CALL ShowGUI(void)
 {
+#ifdef _WIN32
+    if (state().u230()) u230_extio::show_panel();
+#endif
 }
 
 EXTIO_EXPORT void EXTIO_CALL HideGUI(void)
 {
+#ifdef _WIN32
+    u230_extio::hide_panel();
+#endif
 }
 
 EXTIO_EXPORT int EXTIO_CALL ExtIoGetSrates(int idx, double *samplerate)
@@ -1010,26 +1208,30 @@ EXTIO_EXPORT int EXTIO_CALL ExtIoSetSrate(int idx)
         }
     }
     join_rx_thread(st);
+    if (st.u230()) join_cb_thread(st);
 
     {
         std::lock_guard<std::mutex> lock(st.mutex);
         stop_stream_resources_locked(st);
-        st.sample_rate_idx.store(idx);
+        const auto previous_rate = st.sample_rate_hz.load();
         st.sample_rate_hz.store(new_rate);
         try {
             if (st.device) {
-                st.device->setSampleRate(static_cast<double>(st.sample_rate_hz.load()));
+                if (st.u230()) configure_rf_locked(st);
+                else st.device->setSampleRate(static_cast<double>(new_rate));
             }
         } catch (...) {
+            st.sample_rate_hz.store(previous_rate);
             return -1;
         }
+        st.sample_rate_idx.store(idx);
 
         if (restart && st.opened && st.device) {
             try {
-                st.rx_stream = st.device->get_rx_stream();
+                prepare_stream_locked(st);
                 st.running = true;
             } catch (...) {
-                st.running = false;
+                stop_stream_resources_locked(st);
                 return -1;
             }
         } else {
@@ -1039,8 +1241,13 @@ EXTIO_EXPORT int EXTIO_CALL ExtIoSetSrate(int idx)
 
     if (restart && !start_rx_thread(st)) {
         std::lock_guard<std::mutex> lock(st.mutex);
-        st.rx_stream.reset();
-        st.running = false;
+        stop_stream_resources_locked(st);
+        return -1;
+    }
+    if (restart && st.u230() && !start_cb_thread(st)) {
+        join_rx_thread(st);
+        std::lock_guard<std::mutex> lock(st.mutex);
+        stop_stream_resources_locked(st);
         return -1;
     }
     return 0;
@@ -1086,7 +1293,7 @@ EXTIO_EXPORT int EXTIO_CALL SetAttenuator(int idx)
     try {
         std::lock_guard<std::mutex> lock(st.mutex);
         if (st.device) {
-            st.device->set_rx_gain(st.rx_gain.load(), 1);
+            st.device->set_rx_gain(st.rx_gain.load(), st.u230() ? 0 : 1);
         }
         st.pending_gain.store(false);
         return 0;

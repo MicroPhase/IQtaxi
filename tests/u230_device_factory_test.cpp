@@ -166,7 +166,7 @@ int main()
                 expect_error([&] { device->setTimestamp(10, 2); }, "timestamp mode");
                 expect_error([&] { device->set_channel_enable(3); }, "not supported");
                 expect_error([&] { (void)device->getSampleRate(); }, "initialize AD9361");
-                expect_error([&] { device->setSampleRate(61440000); }, "initialize AD9361");
+                expect_error([&] { device->setSampleRate(61440000.5); }, "integer Hz");
                 expect_error([&] { device->set_rx_freq(2400000000, 0); }, "initialize AD9361");
                 expect_error([&] { device->set_tx_freq(2400000000, 1); }, "initialize AD9361");
                 expect_error([&] { (void)device->get_rx_freq(0); }, "initialize AD9361");

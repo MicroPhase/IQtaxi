@@ -15,10 +15,11 @@
 #define	NO_OS_SPI_CPOL	0x02
 
 
+#ifndef _WIN32
 #include <linux/ioctl.h>
 #include "linux/spi/spidev.h"
 #include "unistd.h"
-#include "stdint.h"
+#endif
 
 #define SPI_NAME "/dev/spidev0.0"
 

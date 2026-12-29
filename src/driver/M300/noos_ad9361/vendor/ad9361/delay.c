@@ -42,7 +42,12 @@
 /******************************************************************************/
 
 #include "no_os_delay.h" 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 /******************************************************************************/
 /************************ Functions Definitions *******************************/
@@ -55,7 +60,16 @@
  */
 void no_os_udelay(uint32_t usecs)
 {
+#ifdef _WIN32
+	LARGE_INTEGER rate, start, now;
+	QueryPerformanceFrequency(&rate);
+	QueryPerformanceCounter(&start);
+	do {
+		QueryPerformanceCounter(&now);
+	} while (now.QuadPart - start.QuadPart < (rate.QuadPart * usecs + 999999) / 1000000);
+#else
 	usleep(usecs);
+#endif
 }
 
 /**
@@ -65,5 +79,9 @@ void no_os_udelay(uint32_t usecs)
  */
 void no_os_mdelay(uint32_t msecs)
 {
+#ifdef _WIN32
+	Sleep(msecs);
+#else
 	usleep(msecs * 1000);
+#endif
 }

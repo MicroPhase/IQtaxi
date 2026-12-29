@@ -48,7 +48,9 @@
 /******************************************************************************/
 /*************************** Types Declarations *******************************/
 /******************************************************************************/
-#if defined (__STDC__) && (__STDC_VERSION__ >= 199901L)
+#if defined(__cplusplus)
+/* C++ provides bool as a built-in type. */
+#elif defined(_MSC_VER) || (defined(__STDC__) && (__STDC_VERSION__ >= 199901L))
 #include <stdbool.h>
 #else
 typedef enum { false, true } bool;

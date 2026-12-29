@@ -7,6 +7,11 @@ endif()
 add_library(ExtIO_ANTSDR SHARED
     ExtIO_ANTSDR.cpp
 )
+if(WIN32)
+    enable_language(RC)
+    target_sources(ExtIO_ANTSDR PRIVATE u230_extio_panel.cpp u230_extio_panel.rc)
+    target_link_libraries(ExtIO_ANTSDR PRIVATE user32)
+endif()
 
 target_include_directories(ExtIO_ANTSDR PRIVATE
     ${SDR_INCLUDE_DIR}

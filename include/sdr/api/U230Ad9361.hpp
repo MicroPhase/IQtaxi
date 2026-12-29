@@ -2,6 +2,13 @@
 #include <array>
 #include <cstdint>
 namespace sdr { namespace api {
+// Maximum difference between a requested center and the internal RFPLL
+// readback. At <=80.008 MHz reference and VCO divider >=2 the fractional
+// rounding error is <=80.008e6/(2*8388593*2) Hz (<2.39). Truncating to the
+// even-Hz readback grid can place it 4 Hz below the programmed even LO.
+// Rounding the original request to that grid contributes at most 1 Hz.
+constexpr double u230_max_lo_residual_hz = 5.0;
+
 // Requested/applied RF configuration; rate and each direction's LO/bandwidth
 // are shared by both physical channels. Signed RX dB, TX milli-dB.
 struct U230RfConfiguration {
@@ -13,6 +20,11 @@ struct U230RfConfiguration {
     std::array<uint32_t,2> tx_attenuation_mdB{{89750,89750}};
     bool tx_enabled = false; // DAC zero by default; never enabled by a getter.
 };
+// Explicit idle-only route change after R1 calibration. Muting is always
+// available through muteRfTx(); internal loopback keeps TX1 at 89.75 dB.
+enum class U230R1Route { DigitalLoopback, Radio };
+// Physical LVDS format, independent of the streamer's logical mask.
+enum class U230PhysicalMode { Dual, Single };
 struct U230Ad9361Options {
     uint32_t reference_clk_hz = 40000000;
     uint32_t sample_rate_hz = 61440000;

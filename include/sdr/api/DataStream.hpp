@@ -141,6 +141,7 @@ namespace sdr{namespace api{
        bool has_time = false;
        bool start_of_burst = false;
        bool end_of_burst = false;
+       uint64_t timestamp = 0;
    };
 
    enum class tx_async_event_code : uint32_t {

@@ -46,6 +46,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "ad9361.h"
 #include "common.h"
 #include "app_config.h"
@@ -56,7 +57,22 @@
 #define CLK_IGNORE_UNUSED						NO_OS_BIT(3)
 #define CLK_GET_RATE_NOCACHE					NO_OS_BIT(6)
 
+#if defined(_MSC_VER)
 #if defined(HAVE_VERBOSE_MESSAGES)
+#define dev_err(dev, ...) do { printf(__VA_ARGS__); printf("\n"); } while (0)
+#define dev_warn(dev, ...) dev_err(dev, __VA_ARGS__)
+#define printk(...) printf(__VA_ARGS__)
+#else
+#define dev_err(dev, ...) ((void)0)
+#define dev_warn(dev, ...) ((void)0)
+#define printk(...) ((void)0)
+#endif
+#if defined(HAVE_DEBUG_MESSAGES)
+#define dev_dbg(dev, ...) do { printf(__VA_ARGS__); printf("\n"); } while (0)
+#else
+#define dev_dbg(dev, ...) ((void)0)
+#endif
+#elif defined(HAVE_VERBOSE_MESSAGES)
 #define dev_err(dev, format, ...)		({printf(format, ## __VA_ARGS__);printf("\n"); })
 #define dev_warn(dev, format, ...)		({printf(format, ## __VA_ARGS__);printf("\n"); })
 #if defined(HAVE_DEBUG_MESSAGES)
@@ -73,6 +89,9 @@
 #endif
 
 struct device {
+#ifdef _MSC_VER
+	uint8_t reserved;
+#endif
 };
 
 struct spi_device {
@@ -95,12 +114,26 @@ struct axiadc_converter {
 	uint32_t				scratch_reg[16];
 };
 
-#ifdef WIN32
+#ifdef _WIN32
 #include "basetsd.h"
 typedef SSIZE_T ssize_t;
-#define strsep(s, ct)				0
-#define snprintf(s, n, format, ...)	0
-#define __func__ __FUNCTION__
+static inline char *ad9361_strsep(char **text, const char *delimiters)
+{
+	char *token = *text;
+	char *next;
+
+	if (!token)
+		return NULL;
+	next = token + strcspn(token, delimiters);
+	if (*next) {
+		*next = '\0';
+		*text = next + 1;
+	} else {
+		*text = NULL;
+	}
+	return token;
+}
+#define strsep ad9361_strsep
 #endif
 
 /******************************************************************************/

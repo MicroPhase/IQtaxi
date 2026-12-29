@@ -22,7 +22,55 @@ State await(Session& g, Predicate done) {
     throw std::runtime_error("session/snapshot deadline");
 }
 
+void check_board_reconfigure()
+{
+    Session session(false);
+    auto rf = default_rf();
+    rf.rx_lo_hz = rf.tx_lo_hz = 1850000000;
+    rf.sample_rate_hz = 61440000;
+    check(session.submit(Action::connect, rf), "connect command rejected");
+    await(session, [](const auto& s) { return s.connected; });
+    check(session.submit(Action::start_tx_muted), "muted duplex start rejected");
+    auto state = await(session, [](const auto& s) { return s.rx && s.tx && s.rx_frame && s.tx_frame; });
+    const auto apply = [&](const Rf& requested) {
+        std::cout << "Apply rate=" << requested.sample_rate_hz << " rx_bw=" << requested.rx_bandwidth_hz
+                  << " tx_bw=" << requested.tx_bandwidth_hz << std::endl;
+        const auto before = state;
+        check(session.submit(Action::apply, requested), "RF settings command rejected");
+        state = await(session, [&](const auto& s) {
+            return s.rx && s.tx && s.rx_frame && s.tx_frame && s.rx_count > before.rx_count &&
+                   s.tx_count > before.tx_count && s.rx_generation == before.rx_generation + 1 &&
+                   s.tx_generation == before.tx_generation + 1;
+        });
+        check(state.rf_known && !state.applied.tx_enabled, "RF TX no longer muted");
+        check(state.applied.sample_rate_hz == requested.sample_rate_hz &&
+              state.applied.rx_bandwidth_hz == requested.rx_bandwidth_hz &&
+              state.applied.tx_bandwidth_hz == requested.tx_bandwidth_hz &&
+              state.rx_frame->rf.sample_rate_hz == requested.sample_rate_hz &&
+              state.tx_frame->rf.sample_rate_hz == requested.sample_rate_hz,
+              "RF settings or stream rate readback mismatch");
+        std::cout << "PASS duplex settled and resumed" << std::endl;
+    };
+    rf = state.applied;
+    rf.rx_bandwidth_hz = 10000000;
+    apply(rf);
+    rf.tx_bandwidth_hz = 10000000;
+    apply(rf);
+    rf.sample_rate_hz = 30720000;
+    apply(rf);
+    rf.sample_rate_hz = 61440000;
+    apply(rf);
+    check(session.submit(Action::stop_tx), "TX stop rejected");
+    await(session, [](const auto& s) { return !s.tx && s.playback && s.played_count == s.tx_count; });
+    check(session.submit(Action::disconnect), "disconnect rejected");
+    await(session, [](const auto& s) { return !s.connected; });
+}
+
 int main(int argc, char** argv) try {
+    if (argc == 2 && std::string(argv[1]) == "--board-reconfigure") {
+        check_board_reconfigure();
+        return 0;
+    }
     const bool board = argc == 2 && std::string(argv[1]) == "--board-muted";
     Session session(!board);
     check(session.state().mock == !board, "backend selection");
@@ -141,6 +189,29 @@ int main(int argc, char** argv) try {
         submit(Action::start_tx);
         await(session, [](const auto& v) { return v.tx && v.tx_frame; });
         check(session.state().rx, "starting TX without RX did not enter 2R2T");
+        const auto wait_for_failure = [&] {
+            const auto end = std::chrono::steady_clock::now() + 5s;
+            do {
+                const auto state = session.state();
+                if (!state.busy && !state.error.empty() && !state.rx && !state.tx) return state;
+                std::this_thread::sleep_for(5ms);
+            } while (std::chrono::steady_clock::now() < end);
+            throw std::runtime_error("RX failure did not settle");
+        };
+        check(session.inject_mock_rx_failure(true), "RX failure injection rejected");
+        auto failed = wait_for_failure();
+        check(failed.connected && failed.rf_known && !failed.applied.tx_enabled && !failed.notice.empty(),
+              "recoverable RX failure did not leave the session ready for restart");
+        check(!failed.rx_frame && !failed.tx_frame && failed.error.find("Injected RX failure") != std::string::npos,
+              "first RX error or stale frame handling is wrong");
+        submit(Action::start_rx);
+        await(session, [](const auto& v) { return v.rx && v.rx_frame && v.rx_count; });
+        check(session.inject_mock_rx_failure(false), "unrecoverable RX failure injection rejected");
+        failed = wait_for_failure();
+        check(!failed.connected && !failed.rf_known && failed.error.find("Injected RX failure") != std::string::npos,
+              "unrecoverable RX failure left a connected session or hid the first error");
+        submit(Action::connect);
+        await(session, [](const auto& v) { return v.connected; });
     }
     submit(Action::disconnect);
     await(session, [](const auto& v) { return !v.connected; });

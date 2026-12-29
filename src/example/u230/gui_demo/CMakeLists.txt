@@ -1,7 +1,4 @@
-find_package(OpenGL REQUIRED)
-find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
-pkg_check_modules(U230_GLFW REQUIRED IMPORTED_TARGET glfw3)
 
 add_library(u230_gui_signals STATIC common/signal.cpp)
 target_include_directories(u230_gui_signals PUBLIC common)
@@ -12,12 +9,28 @@ target_link_libraries(u230_gui_session PUBLIC u230_gui_signals PRIVATE sdr_drive
 set(imgui_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
 add_library(u230_demo_imgui STATIC
     ${imgui_dir}/imgui.cpp ${imgui_dir}/imgui_draw.cpp
-    ${imgui_dir}/imgui_tables.cpp ${imgui_dir}/imgui_widgets.cpp
-    ${imgui_dir}/backends/imgui_impl_glfw.cpp ${imgui_dir}/backends/imgui_impl_opengl3.cpp)
-target_include_directories(u230_demo_imgui PUBLIC "${imgui_dir}" "${imgui_dir}/backends")
-target_link_libraries(u230_demo_imgui PUBLIC PkgConfig::U230_GLFW OpenGL::GL PRIVATE ${CMAKE_DL_LIBS})
+    ${imgui_dir}/imgui_tables.cpp ${imgui_dir}/imgui_widgets.cpp)
+target_include_directories(u230_demo_imgui PUBLIC "${imgui_dir}")
+if(WIN32)
+    set(windows_imgui_backends "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/imgui/backends")
+    target_sources(u230_demo_imgui PRIVATE
+        ${windows_imgui_backends}/imgui_impl_win32.cpp ${windows_imgui_backends}/imgui_impl_dx11.cpp)
+    target_include_directories(u230_demo_imgui PUBLIC "${windows_imgui_backends}")
+    target_link_libraries(u230_demo_imgui PUBLIC d3d11 dxgi d3dcompiler dwmapi)
+else()
+    find_package(OpenGL REQUIRED)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(U230_GLFW REQUIRED IMPORTED_TARGET glfw3)
+    target_sources(u230_demo_imgui PRIVATE
+        ${imgui_dir}/backends/imgui_impl_glfw.cpp ${imgui_dir}/backends/imgui_impl_opengl3.cpp)
+    target_include_directories(u230_demo_imgui PUBLIC "${imgui_dir}/backends")
+    target_link_libraries(u230_demo_imgui PUBLIC PkgConfig::U230_GLFW OpenGL::GL PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
-add_executable(u230_gui_demo linux/main.cpp)
+add_executable(u230_gui_demo common/main.cpp)
+if(WIN32)
+    target_compile_definitions(u230_gui_demo PRIVATE NOMINMAX)
+endif()
 target_link_libraries(u230_gui_demo PRIVATE u230_gui_session sdr_driver u230_demo_imgui)
 
 add_executable(u230_gui_signal_test tests/signal_test.cpp)
@@ -29,7 +42,10 @@ add_test(NAME u230_gui_mock COMMAND u230_gui_session_test)
 set_tests_properties(u230_gui_mock PROPERTIES TIMEOUT 15)
 find_program(U230_XVFB_RUN xvfb-run)
 find_program(U230_XAUTH xauth)
-if(U230_XVFB_RUN AND U230_XAUTH)
+if(WIN32)
+    add_test(NAME u230_gui_window COMMAND u230_gui_demo --smoke-test)
+    set_tests_properties(u230_gui_window PROPERTIES TIMEOUT 15)
+elseif(U230_XVFB_RUN AND U230_XAUTH)
     add_test(NAME u230_gui_window COMMAND "${U230_XVFB_RUN}" -a $<TARGET_FILE:u230_gui_demo> --smoke-test)
     set_tests_properties(u230_gui_window PROPERTIES TIMEOUT 15)
 endif()

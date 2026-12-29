@@ -1,6 +1,7 @@
 # U230 AD9361 初始化与 LVDS 数字校验
 
-本入口用于当前初始化专用 FPGA 镜像。AD9361 固定 2R2T LVDS；主机只使用 ch0 控制/响应，不启动 IQ DMA。RX0/TX0 的主机 IQ 业务以及时间戳留待后续阶段。
+本页只说明独立初始化与 PN 数字校验工具。当前连续收发和 LTE 相关验收见
+[当前状态](../U230_STATUS.md)。仅通过 PN 校验不能证明 DMA、时间戳或真实 RF 通信正常。
 
 ## 构建与调用
 
@@ -42,14 +43,3 @@ auto report = device.initializeAd9361(options);
 `src/driver/ad9361/noos_platform.*` 是唯一 no-OS 全局 C 回调分派器，使用线程局部活动上下文和嵌套 RAII scope。M300 保留原 SPI burst/trace 和 XDMA 实现。U230 的平台实现、默认参数副本、初始化控制器和公开 API 均独立；不修改 M300 的全局 ADC/DAC 初始化参数。
 
 关闭 `ENABLE_U230_PCIE` 后仍可构建 M300。当前自动化覆盖上下文分派、U230 SPI/AXI/GPIO、参数拒绝和初始化失败状态，不能代替实板初始化或 LVDS 验证。
-
-## 实板记录
-
-2026-11-09 的详细构建、下载、诊断和验收状态见本仓库 `verification/u230/ad9361-init-20261109/`，以及 FPGA 工作树 `verification/u230/evidence/P2B/ad9361-init-board/`。以最终记录中的真实通过项为准；成功生成 bit 或主机单测通过均不代表 AD9361/LVDS 实板通过。
-
-
-## 2026-11-09 验收结果与镜像选择
-
-已在 `ad9361_control_ila_20261109/control_ila.bit` 观察镜像实测通过：2R2T LVDS DDR、RX/TX 各 61.44 MSPS，3 次完整初始化，每方向每次 10 秒四分量 PN 零错误；不匹配路径负向测试四分量均报 `0x2`，恢复正确路径后均为 `0x0`。最终 RX/TX 延时为 `0x20/0x40`。独立读回确认 BIST/数字回环关闭、DAC 恢复零源，协议错误计数为 0。
-
-普通 SPI mode 1 镜像和保留其布局的诊断镜像存在控制数据 bit74 异常。它与成功观察镜像的 BUILD_ID 同为 `784d4a0d`，需要按 FPGA 证据 `summary.json` 中的完整路径和 SHA256 选择。当前不能把普通镜像视为可发布版本，不能把重新布局后通过视为根因已经修复。LVDS I/O delay、未约束时钟/端点及 CDC 覆盖仍待完整签核。本结果不代表主机 IQ 吞吐、射频性能或硬件时间戳通过。

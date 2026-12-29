@@ -70,14 +70,17 @@ inline void encode_iq_header(uint8_t* out, bool tx, const iq_header& header)
     iq_store_le(out + 8, header.timestamp, 8);
 }
 
+// Only the negotiated, open-ended RX pump may accept this SID.
+constexpr uint8_t rx_gap_sid = 0xa1;
+
 // available counts buffered header bytes; a complete payload is not required yet.
-inline iq_header decode_iq_header(const uint8_t* in, size_t available, bool tx)
+inline iq_header decode_iq_header(const uint8_t* in, size_t available, bool tx, bool allow_rx_gap = false)
 {
     if (available < 16)
         throw iq_protocol_error(iq_error_code::short_header);
     if (iq_load_le(in + 6, 2) != (tx ? 0x5504u : 0x5503u))
         throw iq_protocol_error(iq_error_code::bad_magic);
-    if (in[3] != (tx ? 0 : 0xa0))
+    if (in[3] != (tx ? 0 : 0xa0) && !(allow_rx_gap && !tx && in[3] == rx_gap_sid))
         throw iq_protocol_error(iq_error_code::bad_sid);
     const auto length = uint32_t(iq_load_le(in, 3));
     validate_iq_length(length);

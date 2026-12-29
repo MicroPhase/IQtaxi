@@ -23,6 +23,24 @@ int main() {
         try{c.initialize(opts);throw std::logic_error("invalid rate accepted");}catch(const std::invalid_argument&){}
         check(calls==0 && !c.initialized(),"invalid rate caused IO/state change");
     }
+    // A public sample-rate request must not enter the experimental mode.
+    opts={}; opts.sample_rate_hz=122880000;
+    try { c.initialize(opts); throw std::logic_error("2x accepted as normal stream"); }
+    catch(const std::invalid_argument&) {}
+    try { c.probe_1r1t(opts,true); throw std::logic_error("invalid probe base rate"); }
+    catch(const std::invalid_argument&) {}
+    opts={};
+    for(bool fast:{false,true}) {
+        try { c.probe_1r1t(opts,fast); throw std::logic_error("missing PN reference"); }
+        catch(const std::invalid_argument&) {}
+    }
+    try { c.prepare_r1_rx_probe(); throw std::logic_error("missing fast PN probe"); }
+    catch (const std::invalid_argument&) {}
+    for (auto route : {sdr::api::U230R1Route::Radio, sdr::api::U230R1Route::DigitalLoopback}) {
+        try { c.enable_r1_tx(route); throw std::logic_error("uninitialized R1 TX enabled"); }
+        catch (const std::runtime_error&) {}
+    }
+    check(calls==0 && !c.initialized(),"probe guard allowed RF access");
     opts={}; opts.reference_clk_hz=0;
     try{c.initialize(opts);throw std::logic_error("zero ref accepted");}catch(const std::invalid_argument&){}
     check(calls==0,"invalid reference caused IO");

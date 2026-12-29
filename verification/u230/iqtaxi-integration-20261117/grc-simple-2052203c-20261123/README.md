@@ -19,4 +19,4 @@
 /usr/bin/python3 ./u230-simple-board.py /usr/local/share/gnuradio/examples/iqtaxi/u230_gui_2r2t_simple.grc
 ```
 
-该命令是按脚本参数重建的复测方式，不是逐轮实际 shell 历史。[安装示例副本](installed-example.grc)在归档时提取，确认 `tx_mode: muted`，不能作为运行时文件哈希。工作区 GRC 可能保存用户自己的 RF 配置，不用于这批静音复测。使用 `sha256sum -c artifacts.sha256` 校验本目录归档副本。[后续验收项](../../../../docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md#发布前按此顺序执行)仍开放。
+该命令是按脚本参数重建的复测方式，不是逐轮实际 shell 历史。[安装示例副本](installed-example.grc)在归档时提取，确认 `tx_mode: muted`，不能作为运行时文件哈希。工作区 GRC 可能保存用户自己的 RF 配置，不用于这批静音复测。使用 `sha256sum -c artifacts.sha256` 校验本目录归档副本。[后续验收项](https://github.com/MicroPhase/IQtaxi/blob/605a7bbae6ca8407ffd9cb1ef6b8453f441a49b2/docs/superpowers/plans/2026-11-17-u230-iqtaxi-integration.md#发布前按此顺序执行)仍开放。

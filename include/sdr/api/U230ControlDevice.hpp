@@ -97,9 +97,18 @@ public:
     // settlement; does not restart the stream or change TX, RF or time.
     // If the FPGA ACK times out, retry on this handle to observe completion.
     U230RxRecoveryReport recoverRx(std::chrono::milliseconds timeout = std::chrono::milliseconds(1000));
+    // Verify both streams are safe for restart, recovering a known RX fault first.
+    void prepareRxRestart();
 
     // Holds exclusive control for the complete no-OS init + four-component PN validation.
+    U230Ad9361Report initializePhysicalMode(U230PhysicalMode, const U230Ad9361Options&);
     U230Ad9361Report initializeAd9361(const U230Ad9361Options& options = {});
+    // Bench only. RX1/TX1 PN loopback at 61.44 MS/s, then reinitialize and
+    // PN-check 2R2T at the same rate before returning. No host IQ transfer.
+    // Optional 2x experiment checks the digital link only, never enables streaming.
+    void probePhysical1R1T(bool double_rate = false);
+    // Exclusive R1 diagnostic image only: PN, finite timed SC16 RX, then RF restore.
+    U230RxStreamReport probePhysical1R1TRx();
     // Exclusive while idle. Disables BIST/loopback, selects real ADC and
     // DMA/zero DAC sources, sets ports/manual gain/attenuation and verifies reads.
     U230RfStreamReport configureRfStream(const U230RfStreamOptions& options = {});
@@ -114,6 +123,7 @@ public:
     uint32_t setTxAttenuation(size_t channel, uint32_t attenuation_mdB);
     // Select DAC zero and maximum attenuation after both stream calls return.
     void muteRfTx();
+    void enableR1Tx(U230R1Route route);
     // Bounded RX0 only, AD9361 remains 2R2T. Returns complete IQTAXI wire packets.
     // Call after initializeAd9361; serializes RF control and ch1 capture in this session.
     // A failed DMA poisons further IQ operations; timeout does not cancel hardware.
@@ -177,6 +187,8 @@ public:
     // stopped, drained and flushed. Selection defaults to Disabled after reset.
     U230TimeSnapshot getTimeSnapshot();
     U230TimeSnapshot getTimeSnapshotWithRate(bool& rate_valid);
+    // Configured AD9361 rate, without a full RF register read on the TX deadline.
+    uint32_t getStreamSampleRate();
     uint64_t getTimeNow();
     uint64_t getTimeLastPps(); // throws until selected source has an event
     void setTimeNow(uint64_t tick);

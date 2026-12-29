@@ -54,6 +54,8 @@ public:
     // Read-only CSR query through the same lease. Missing banks are absent;
     // transport/protocol failures propagate. Does not initialize RF or DMA.
     virtual U230StreamCapabilities getStreamCapabilities() = 0;
+    // Hz, including endpoints. Safe to query before RF initialization.
+    NumericRange getSampleRateRange() { return getStreamCapabilities().sampleRateRange(); }
 };
 // nullptr means explicitly unsupported (including older E-series/M300).
 inline U230DeviceCapabilities* queryU230Capabilities(Device& device) noexcept {
@@ -79,6 +81,31 @@ public:
 };
 inline U230TxAttenuationControl* queryU230TxAttenuationControl(Device& device) noexcept {
     return dynamic_cast<U230TxAttenuationControl*>(&device);
+}
+// Switching the number of physical lanes requires released stream handles.
+// Recalibrates both directions, mutes TX and starts a new epoch at zero.
+class API_EXPORT U230PhysicalModeControl {
+public:
+    virtual ~U230PhysicalModeControl() = default;
+    virtual U230Ad9361Report initializePhysicalMode(U230PhysicalMode mode,
+                                                    const U230Ad9361Options& options = {}) = 0;
+};
+inline U230PhysicalModeControl* queryU230PhysicalModeControl(Device& device) noexcept {
+    return dynamic_cast<U230PhysicalModeControl*>(&device);
+}
+class API_EXPORT U230R1TxControl {
+public:
+    virtual ~U230R1TxControl() = default;
+    virtual void enableR1Tx(U230R1Route route) = 0;
+};
+class API_EXPORT U230StreamRecovery {
+public:
+    virtual ~U230StreamRecovery() = default;
+    virtual void prepareRxRestart() = 0;
+    virtual void muteRfTx() = 0;
+};
+inline U230StreamRecovery* queryU230StreamRecovery(Device& device) noexcept {
+    return dynamic_cast<U230StreamRecovery*>(&device);
 }
 class API_EXPORT U230GpsControl {
 public:

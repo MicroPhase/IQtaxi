@@ -15,6 +15,7 @@
 #include <thread>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -37,6 +38,38 @@ public:
 
 using driver::u230::PcieTransport;
 using Direction = PcieTransport::Direction;
+
+bool trace_time()
+{
+    const auto* value = std::getenv("IQTAXI_U230_TIME_TRACE");
+    return value && (!std::strcmp(value, "1") || !std::strcmp(value, "full"));
+}
+
+long long trace_ns()
+{
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// Capture the original failure before attempting any more control transfers.
+struct DmaProgress {
+    unsigned long long submitted = 0, reaped = 0;
+    unsigned last_slot = 0;
+    long long last_ns = 0;
+    void complete(unsigned slot) {
+        ++reaped;
+        last_slot = slot;
+        last_ns = trace_ns();
+    }
+    void failure(const char* direction, bool started, bool stopping) const noexcept {
+        try { throw; }
+        catch (const std::exception& e) {
+            std::fprintf(stderr, "U230_%s_PRIMARY_FAILURE monotonic_ns=%lld started=%d stopping=%d "
+                "submitted=%llu reaped=%llu last_slot=%u last_reap_ns=%lld cause=%s\n",
+                direction, trace_ns(), started, stopping, submitted, reaped, last_slot, last_ns, e.what());
+        } catch (...) {}
+    }
+};
 
 constexpr uint32_t rx_feature_recovery = 0x8000;
 constexpr uint32_t rx_format_ready = 0x1000;
@@ -62,7 +95,11 @@ bool is_local_register(uint32_t address)
 
 } // namespace
 
-class __attribute__((visibility("hidden"))) U230ControlDevice::Impl {
+class
+#if !defined(_WIN32)
+    __attribute__((visibility("hidden")))
+#endif
+    U230ControlDevice::Impl {
 public:
     explicit Impl(int fpga_id) : _pcie(fpga_id)
     {
@@ -136,14 +173,39 @@ public:
         if(rx_version>2) throw U230StateError("unknown RX stream ABI cannot prove RF idle");
         if(rx_version!=0) {
             const auto status=read_axi(0x44a20008);
+            // A previous owner may have exited after RX faulted. STOP is
+            // rejected in FAULT; only explicit DMA-guarded recovery is safe.
+            if (rx_version == 2 && ((status >> 4) & 15u) == rx_state_fault) {
+                const auto error = read_axi(0x44a2000c);
+                const auto low = read_axi(0x44a2006c);
+                const auto tick = (uint64_t(read_axi(0x44a20070)) << 32) | low;
+                std::ostringstream message;
+                message << "U230 RX FAULT: status=0x" << std::hex << status << std::dec
+                        << " error=" << error;
+                if (error == 1 && tick != 0) message << " (RX packet queue full)";
+                message << " first_error_tick=" << tick
+                        << "; recover RX with the DMA guard before RF control";
+                throw U230StateError(message.str());
+            }
             if (_stream_active) {
                 if (((status >> 4) & 15) == 8 || read_axi(0x44a2000c))
                     throw U230StateError("U230 RX fault prevents online RF level control");
-            } else if (((status>>4)&15)!=0 || (status&0xb)!=0 ||
-                       read_axi(0x44a20064)!=0 || read_axi(0x44a2000c)!=0) {
-                throw U230StateError("RX must be stopped, drained and flushed before RF control");
+            } else {
+                const auto pending = read_axi(0x44a20064);
+                const auto error = read_axi(0x44a2000c);
+                const auto state = (status >> 4) & 15u;
+                if (state || (status & 0xbu) || pending || error) {
+                    std::ostringstream reason;
+                    reason << "RX must be stopped, drained and flushed before RF control: status=0x"
+                           << std::hex << status << std::dec << " state=" << state
+                           << " pending_packets=" << pending << " error=" << error;
+                    throw U230StateError(reason.str());
+                }
             }
         }
+        require_tx_idle();
+    }
+    void require_tx_idle() {
         const auto tx_version=read_axi(0x44a20100);
         if(tx_version>2) throw U230StateError("unknown TX stream ABI cannot prove RF idle");
         if (tx_version != 0) {
@@ -186,8 +248,11 @@ public:
         }
         try {
             const auto result=_ad9361->configure_rf(value);
-            if (_initialized_rate_hz != result.sample_rate_hz) invalidate_sample_time();
+            const bool changed = _initialized_rate_hz != result.sample_rate_hz;
+            if (changed) invalidate_sample_time();
             _initialized_rate_hz=result.sample_rate_hz;
+            // A restarted R1 stream needs a new epoch before DMA is armed.
+            if (changed && _ad9361->is_r1()) set_sample_time_now(0);
             return result;
         } catch(const std::invalid_argument&) {throw;}
           catch(...) { invalidate_sample_time(); _initialized_rate_hz=0;throw; }
@@ -225,13 +290,115 @@ public:
             throw U230StateError("initialize AD9361 before configuring RF stream");
         return _ad9361->configure_rf_stream(options);
     }
+    void enable_r1_tx(U230R1Route route) {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        require_rf_idle();
+        if (!_ad9361 || !_ad9361->initialized() || !driver::u230::valid_r1_rate(_initialized_rate_hz) ||
+            !stream_capabilities().r1_duplex())
+            throw U230StateError("R1 TX requires initialized duplex gateware");
+        _ad9361->enable_r1_tx(route);
+    }
     void mute_rf_tx() {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
         if (_stream_active || _tx_active) throw std::runtime_error("stop both IQ directions before muting RF TX");
         if (!_ad9361) throw std::runtime_error("initialize AD9361 before muting RF TX");
         _ad9361->mute_rf_tx();
     }
-    U230Ad9361Report initialize_ad9361(const U230Ad9361Options& options) {
+    void require_r1_image() {
+        const auto caps = stream_capabilities();
+        if ((!caps.r1_rx_only() && !caps.r1_duplex()) || read_axi(0x44a2001c) != 122880000)
+            throw U230StateError("physical 1R1T requires a matching 122.88 MS/s R1 image");
+    }
+    U230RxStreamReport probe_physical_1r1t(bool double_rate, bool capture = false) {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        require_rf_idle();
+        U230RxStreamReport result{};
+        // Do not reconfigure RF or post DMA when running a normal image.
+        if (capture && !double_rate) throw std::invalid_argument("R1 RX requires double rate");
+        if (capture) require_r1_image();
+        // Establish a known, muted reference before changing physical lanes.
+        const U230Ad9361Options options{};
+        initialize_ad9361(options, true);
+        _initialized_rate_hz=0;
+        invalidate_sample_time();
+        std::exception_ptr failure;
+        try {
+            const auto r=_ad9361->probe_1r1t(options,double_rate);
+            std::cout<<"U230_R1_PN_OK rx="<<r.sample_rate_hz<<" tx="<<r.tx_sample_rate_hz<<'\n';
+            if (capture) {
+                _ad9361->prepare_r1_rx_probe();
+                if (r.sample_rate_hz != 122880000 || (read_axi(0x44a20008) & 0x1800u) != 0x1800u)
+                    throw U230StateError("R1 ADC cadence or RX queue not ready");
+                _initialized_rate_hz = r.sample_rate_hz;
+                set_sample_time_now(0);
+                U230RxStreamOptions rx{};
+                rx.sample_rate_hz = r.sample_rate_hz;
+                rx.packet_count = 4096;
+                rx.packets_per_dma = 64;
+                rx.queue_depth = 16;
+                rx.timed_start = true;
+                rx.start_tick = rx.sample_rate_hz / 4; // 250 ms after the new epoch
+                // Check both components change over the capture. Sequence, byte
+                // count, first tick and every timestamp are verified by the pump.
+                uint32_t first = 0, changes = 0;
+                bool seen = false;
+                auto observe = [&](const uint8_t* data, size_t bytes) {
+                    for (size_t i=0; i<bytes; i+=4096) {
+                        const uint32_t word = driver::u230::iq_load_le(data+i+16,4);
+                        if (!seen) { first=word; seen=true; }
+                        changes |= first ^ word;
+                    }
+                };
+                result = receive_rx_stream(rx, observe, {}, {}, {}, true, driver::u230::RxProfile::r1_probe);
+                const uint64_t samples = uint64_t(rx.packet_count)*1020;
+                if (result.samples_per_channel != samples || result.first_tick != rx.start_tick ||
+                    result.last_tick != rx.start_tick+samples-1 || !(changes & 0xffffu) || !(changes >> 16))
+                    throw std::runtime_error("R1 RX sample count/ticks or I/Q activity check failed");
+            }
+        } catch(...) { failure=std::current_exception(); }
+        // Never change RF clocks while a failed DMA may still own mappings.
+        if (capture && failure && (_rx_ring_owned || _iq_fault || _rx_fault || _poisoned)) {
+            invalidate_sample_time();
+            _initialized_rate_hz = 0;
+            std::cerr<<"U230_R1_RESTORE_DEFERRED inspect DMA/source fault before RF reset\n";
+            std::rethrow_exception(failure);
+        }
+        // Restore the RF profile after PN or a safely drained capture.
+        try {
+            initialize_ad9361(options, true);
+            std::cout<<"U230_RESTORED_2R2T rate="<<_initialized_rate_hz<<'\n';
+        } catch(const std::exception& e) {
+            std::string msg=std::string("2R2T restoration failed: ")+e.what();
+            if(failure) {
+                try {std::rethrow_exception(failure);}
+                catch(const std::exception& first) {msg+="; original: ";msg+=first.what();}
+            }
+            throw std::runtime_error(msg);
+        }
+        if(failure) std::rethrow_exception(failure);
+        return result;
+    }
+    void select_format(bool single) {
+        constexpr uint32_t address = 0x44a200a4;
+        const auto deadline = control_clock::now() + std::chrono::milliseconds(250);
+        auto wait_idle = [&] {
+            for (;;) {
+                const auto status = read_axi(address);
+                if ((status & 0xa) == 8) return status;
+                if (control_clock::now() >= deadline)
+                    throw std::runtime_error("U230 physical mode: radio clock ACK or queue drain timeout");
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+        };
+        if ((wait_idle() & 1u) != single) write_axi(address, single);
+        const auto applied = wait_idle();
+        const auto caps = stream_capabilities();
+        if ((applied & 1u) != single || !caps.unified() || caps.r1_duplex() != single)
+            throw std::runtime_error("U230 physical mode: RX/TX readback mismatch");
+    }
+
+    U230Ad9361Report initialize_ad9361(const U230Ad9361Options& options, bool reference = false,
+                                     std::optional<U230PhysicalMode> mode = std::nullopt) {
         std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
         require_rf_idle();
         if (!_ad9361) {
@@ -242,15 +409,66 @@ public:
             io.write_axi=[this](uint32_t a,uint32_t v){write_axi(a,v);};
             _ad9361=std::make_unique<driver::u230_ad9361_controller>(std::move(io));
         }
+        // Only the internal reference calibration may run a 2R profile
+        // on an R1 image. Reject incompatible rates before any RF writes.
+        const auto streams = reference ? U230StreamCapabilities{} : stream_capabilities();
+        (void)streams.sampleRateRange(); // reject inconsistent feature banks
+        if (mode && (!streams.unified() ||
+                     (*mode != U230PhysicalMode::Single && *mode != U230PhysicalMode::Dual)))
+            throw std::invalid_argument("U230 physical mode requires a unified duplex image and a valid mode");
+        const bool r1 = mode ? *mode == U230PhysicalMode::Single : streams.r1_rx();
+        if (!r1 && options.sample_rate_hz > driver::u230::native_max_hz)
+            throw std::invalid_argument("U230 rates above 61440000 Hz require an R1 image or Single mode");
+        if (r1) {
+            (void)driver::u230::r1_clock_plan(options.sample_rate_hz);
+            if (!mode) require_r1_image();
+            // The first diagnostic image passes PN and timestamp checks but
+            // corrupts payload beats 0..63 and 128..191 in every packet.
+            if (_info.build_id == 0x52315801u)
+                throw U230StateError("U230 R1 image 52315801 corrupts IQ; load 52315802 or a fixed R1 image");
+        }
         const auto previous_rate = _initialized_rate_hz;
         _initialized_rate_hz = 0;
+        auto base = options;
+        if (r1) base.sample_rate_hz = 61440000;
+        U230Ad9361Report report{};
         try {
-            const auto report = _ad9361->initialize(options);
+            report = _ad9361->initialize(base);
+        } catch (const std::invalid_argument&) {
+            // The controller validates the options before touching the radio.
+            _initialized_rate_hz = previous_rate;
+            throw;
+        } catch (...) {
+            invalidate_sample_time();
+            if (mode) _ad9361.reset();
+            throw;
+        }
+        try {
+            // The initial 2R calibration supplies the recovered clock even
+            // on a freshly programmed card. Both directions are muted/idle.
+            if (mode) {
+                invalidate_sample_time();
+                select_format(r1);
+                if (r1) require_r1_image();
+            }
+            if (r1) {
+                invalidate_sample_time();
+                report = _ad9361->start_r1_rx(base, options.sample_rate_hz);
+                if ((read_axi(0x44a20008) & 0x1800u) != 0x1800u)
+                    throw std::runtime_error("R1 ADC cadence or RX queue not ready");
+            }
             invalidate_sample_time();
             _initialized_rate_hz = report.sample_rate_hz;
+            if (mode) set_sample_time_now(0);
             return report;
-        } catch(const std::invalid_argument&) {_initialized_rate_hz=previous_rate;throw;}
-          catch(...) { invalidate_sample_time(); throw; }
+        } catch (const std::exception& error) {
+            // The base clock has changed. Even a state/argument rejection now
+            // invalidates the old timebase and the device-level rate cache.
+            _initialized_rate_hz = 0;
+            invalidate_sample_time();
+            if (mode) _ad9361.reset();
+            throw std::runtime_error(std::string("U230 RF setup after calibration: ") + error.what());
+        }
     }
 #endif
     std::vector<uint8_t> capture_rx0(uint32_t samples, uint32_t packet_bytes, uint32_t rate)
@@ -401,15 +619,82 @@ public:
 #endif
     }
 
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+    bool flush_drained_rx()
+    {
+        constexpr auto base = driver::u230::axi_stream_base;
+        const auto deadline = control_clock::now() + std::chrono::milliseconds(100);
+        const auto read = [&](uint32_t offset) { return read_axi(base + offset, deadline); };
+        if ((read(8) & 0xffu) != 0x74u || read(0x0c) || read(0x64)) return false;
+        if (_pcie.rx_recovery_guard(true)) throw_errno("acquire U230 RX FLUSH DMA guard");
+        const auto previous_write = _stream_internal_write;
+        _stream_internal_write = true;
+        try {
+            const auto expected = read(0x40) + 1u;
+            write_axi(base + 0x3c, 7, deadline);
+            while (read(0x44) != expected) {
+                if (control_clock::now() >= deadline) throw U230StateError("U230 RX FLUSH ACK pending");
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            if (read(0x48) || (read(8) & 0xffu) || read(0x0c) || read(0x64))
+                throw U230StateError("U230 RX FLUSH did not establish idle");
+        } catch (...) {
+            _stream_internal_write = previous_write;
+            if (_pcie.rx_recovery_guard(false)) _iq_fault = true;
+            throw;
+        }
+        _stream_internal_write = previous_write;
+        if (_pcie.rx_recovery_guard(false)) {
+            _iq_fault = true;
+            throw_errno("release U230 RX FLUSH DMA guard");
+        }
+        return true;
+    }
+#endif
+
+    void prepare_rx_restart()
+    {
+        std::lock_guard<std::recursive_mutex> lock(_transaction_mutex);
+        if (_iq_fault || _poisoned || _stream_active || _tx_active)
+            throw U230StateError("U230 cannot verify idle streams after RX failure");
+#ifdef IQTAXI_HAS_U230_RX_RECOVERY
+        constexpr auto base = driver::u230::axi_stream_base;
+        // An inherited state is meaningful only for the known RX CSR layout.
+        // Never change RX while a peer or a pending clock command owns the board.
+        const auto version = read_axi(base);
+        if (version != 2 && (_rx_fault || _rx_recovery))
+            throw U230StateError("RX recovery requires U230 RX CSR v2");
+        if (version == 2) {
+            const auto source_state = (read_axi(base + 8) >> 4) & 15u;
+            if (_rx_fault || _rx_recovery || source_state == rx_state_recovering ||
+                (source_state == rx_state_fault && read_axi(base + 0x0c))) {
+                require_time_released();
+                require_tx_idle();
+                const auto report = recover_rx(std::chrono::seconds(1));
+                std::fprintf(stderr, "U230_RX_RECOVERED status=0x%x error=%u pending_packets=%u first_error_tick=%llu\n",
+                    report.status_before, report.error_code, report.pending_packets,
+                    (unsigned long long)report.first_error_tick);
+            } else if (source_state == 7u && !_rx_ring_owned) {
+                require_time_released();
+                require_tx_idle();
+                if (flush_drained_rx()) std::fprintf(stderr, "U230_RX_FLUSHED drained=1\n");
+            }
+        }
+#endif
+        if (_rx_ring_owned) throw U230StateError("U230 RX ring still owned after RX failure");
+        require_rf_idle();
+    }
+
     U230RxStreamReport receive_rx_stream(const U230RxStreamOptions& options,
                                          const U230RxPacketConsumer& consume,
                                          const std::function<bool()>& should_stop = {},
                                          std::chrono::milliseconds stop_timeout = {},
                                          const std::function<void(U230RxTimebase)>& on_armed = {},
-                                         bool capture_timebase = false)
+                                         bool capture_timebase = false,
+                                         driver::u230::RxProfile profile = driver::u230::RxProfile::normal)
     {
         const bool open_ended = bool(should_stop);
-        driver::u230::validate_rx_stream_options(options, open_ended);
+        using driver::u230::RxProfile;
         if (open_ended && (stop_timeout.count() < 1 || stop_timeout.count() > 60000))
             throw std::invalid_argument("U230 RX stop timeout must be 1..60000 ms");
 #ifndef IQTAXI_HAS_U230_RX_STOP
@@ -428,14 +713,37 @@ public:
         constexpr uint32_t base = driver::u230::axi_stream_base;
         const auto read = [&](uint32_t offset) { return read_axi(base+offset); };
         const auto write = [&](uint32_t offset,uint32_t value) { write_axi(base+offset,value); };
-        if (read(0) != 2 || (read(4)&0x603) != 0x603)
+        if (read(0) != 2) throw std::runtime_error("continuous RX ABI v2 required");
+        const auto features = read(4);
+        const auto* live_rx = consume.target<driver::u230::LiveRxConsumer>();
+        const bool drop_full = open_ended && live_rx && live_rx->drop_full;
+        if (drop_full && !(features & 0x40000u))
+            throw std::system_error(EOPNOTSUPP,std::generic_category(),
+                "U230 elastic RX needs FPGA feature 0x40000");
+        if (profile == RxProfile::normal && (features & 0x10000u)) profile = RxProfile::r1_stream;
+        driver::u230::validate_rx_stream_options(options, open_ended, profile);
+        if (profile == RxProfile::r1_stream && !r1_initialized(options.sample_rate_hz))
+            throw U230StateError("initialize matching R1 RX before DMA");
+        if (bool(features & 0x10000u) != (profile != RxProfile::normal))
+            throw U230StateError("RX image/profile mismatch; R1 diagnostic is exclusive");
+        if ((features&0x603) != 0x603)
             throw std::runtime_error("continuous RX ABI v2 unavailable in this FPGA image");
         const unsigned ring_depth = std::min(options.queue_depth, PcieTransport::max_ring_slots());
         if (open_ended) {
             if (!(read(4) & 0x4000))
                 throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 FPGA lacks RX packet STOP");
-            if ((ring_depth-1)*options.packets_per_dma <= read(0x74))
-                throw std::invalid_argument("U230 RX DMA ring needs space for the FPGA queue and the last packet");
+            const auto capacity = read(0x74);
+            const driver::u230::RxBatch batch(options,consume);
+            // One slot may be held by the consumer when STOP is requested.
+            const auto window = batch.min_packets(ring_depth-1);
+            if (trace_time())
+                std::fprintf(stderr, "U230_TIME rx_setup fifo_packets=%u batch=%u slots=%u rate=%u min_batch=%llu stop_window=%llu\n",
+                             capacity,options.packets_per_dma,ring_depth,options.sample_rate_hz,
+                             (unsigned long long)batch.min_packets(1),(unsigned long long)window);
+            if (window <= capacity)
+                throw std::invalid_argument("U230 RX DMA ring needs space for the FPGA queue and the last packet: "
+                    "stop_window=" + std::to_string(window) + " required=" + std::to_string(uint64_t(capacity)+1) +
+                    " packets; increase the RX batch or use a smaller FPGA queue");
         }
         if (options.timed_start) {
             if (!(read(4) & 0x2000))
@@ -449,15 +757,36 @@ public:
                 (void)driver::u230::checked_last_tick(options.start_tick,options.packet_count,
                     driver::u230::ticks_per_packet(options.channel_mask));
         }
+#ifdef _WIN32
+        using RxStopClock = std::chrono::steady_clock;
+        RxStopClock::time_point stop_source_begin, stop_source_written, stop_source_acked;
+        const auto stop_us = [](auto elapsed) {
+            return static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+        };
+#endif
         const auto command_until = [&](uint32_t opcode, std::chrono::steady_clock::time_point deadline) {
+#ifdef _WIN32
+            if (opcode == 8) stop_source_begin = RxStopClock::now();
+#endif
             const uint32_t expected = read(0x40)+1;
             write(0x3c,opcode);
+#ifdef _WIN32
+            if (opcode == 8) stop_source_written = RxStopClock::now();
+#endif
             while (read(0x44) != expected) {
                 if (std::chrono::steady_clock::now() >= deadline)
                     throw std::runtime_error("continuous RX command pending; not cancelled");
+#ifdef _WIN32
+                // A Windows sleep can exceed the FPGA's C2H stall watchdog
+                // after STOP_PACKET has been accepted. Recheck its ACK promptly.
+                if (opcode == 8) continue;
+#endif
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
             const auto completion = read(0x48);
+#ifdef _WIN32
+            if (opcode == 8) stop_source_acked = RxStopClock::now();
+#endif
             if (completion == 2) throw rx_start_not_admitted("timed RX target reached before source admission");
             if (completion) throw std::runtime_error("continuous RX command rejected");
         };
@@ -487,6 +816,7 @@ public:
         if (_pcie.ring_setup(Direction::Rx, 1, ring_depth, options.packets_per_dma*4096))
             throw_errno("setup queued U230 RX (FPGA queue ABI v1 required)");
         _rx_ring_owned = true;
+        DmaProgress progress;
         bool started = false, stopping = false;
 #ifdef IQTAXI_HAS_U230_RX_STOP
         PcieTransport::Settlement stop_status{};
@@ -505,8 +835,11 @@ public:
         try {
             _stream_internal_write = true;
             write(0x18,4096);
-            write(0x1c,options.sample_rate_hz);
+            // On R1 v2 this is a fixed profile tag, not a clock divider.
+            // The radio counts actual AD9361 pairs; never relabel a sample.
+            if (profile == RxProfile::normal) write(0x1c,options.sample_rate_hz);
             write(0x20,options.packet_count);
+            if (features & 0x40000u) write(0x24,drop_full ? 1 : 0);
             if (options.timed_start) {
                 write(0x28,static_cast<uint32_t>(options.start_tick));
                 write(0x2c,static_cast<uint32_t>(options.start_tick >> 32));
@@ -514,10 +847,12 @@ public:
             _stream_internal_write = false;
             guard.unlock();
             auto reap_deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+            bool trace_first_dma = trace_time();
             auto report = driver::u230::run_rx_queued_pump(options,
                 [&](unsigned slot) { return _pcie.ring_buffer(Direction::Rx, slot); },
                 [&](unsigned slot, unsigned bytes) {
                     if (_pcie.ring_submit(Direction::Rx, slot, bytes/4)) throw_errno("submit queued U230 RX");
+                    ++progress.submitted;
 #ifdef IQTAXI_HAS_U230_RX_STOP
                     if (!started) ++posted;
 #endif
@@ -530,6 +865,13 @@ public:
                             return driver::u230::QueuedRxCompletion{0,0,-EAGAIN};
                         throw_errno("reap queued U230 RX");
                     }
+                    progress.complete(completion.slot);
+                    if (trace_first_dma && !completion.error && completion.length_dw >= 4 && completion.slot < ring_depth) {
+                        trace_first_dma = false;
+                        const auto* bytes = _pcie.ring_buffer(Direction::Rx,completion.slot);
+                        std::fprintf(stderr,"U230_TIME rx_dma first=%llu words=%u ns=%lld\n",
+                            (unsigned long long)driver::u230::iq_load_le(bytes+8,8),completion.length_dw,trace_ns());
+                    }
                     reap_deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
                     return driver::u230::QueuedRxCompletion{completion.slot, completion.length_dw*4, completion.error};
                 },
@@ -540,6 +882,9 @@ public:
                         const auto time = time_operation(1);
                         timebase = {time.epoch, valid_sample_time(time) &&
                                                _initialized_rate_hz == options.sample_rate_hz};
+                        if (trace_time())
+                            std::fprintf(stderr,"U230_TIME rx_arm target=%llu now=%llu epoch=%u ns=%lld\n",
+                                (unsigned long long)options.start_tick,(unsigned long long)time.tick,time.epoch,trace_ns());
                         if (options.timed_start && options.start_tick <= time.tick)
                             throw rx_start_not_admitted("timed RX target reached during DMA setup");
                     }
@@ -562,13 +907,22 @@ public:
                     const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now());
                     if (left.count() <= 0)
                         throw std::system_error(ETIMEDOUT,std::generic_category(),"U230 RX source STOP deadline");
+#ifdef _WIN32
+                    const auto settle_begin = RxStopClock::now();
+#endif
                     if (_pcie.rx_stop(generation, static_cast<unsigned>(left.count()), stop_status))
                         throw_errno("settle U230 RX STOP (ownership retained on failure)");
+#ifdef _WIN32
+                    std::fprintf(stderr, "U230_RX_STOP source_write_us=%lld source_ack_us=%lld ack_to_ring_us=%lld ring_settle_us=%lld status=0x%x generation=%u\n",
+                                 stop_us(stop_source_written-stop_source_begin), stop_us(stop_source_acked-stop_source_written),
+                                 stop_us(settle_begin-stop_source_acked), stop_us(RxStopClock::now()-settle_begin),
+                                 stop_status.status, generation);
+#endif
                     if (!stop_status.settled || stop_status.generation != generation || !(stop_status.status & 0x20))
                         throw std::runtime_error("U230 RX STOP did not settle the matching drain generation");
                     stopping = true;
 #endif
-                });
+                }, profile);
             guard.lock();
             if (_pcie.ring_close(Direction::Rx)) throw_errno("close drained U230 RX ring");
             _rx_ring_owned = false;
@@ -589,6 +943,7 @@ public:
             return report;
         } catch (...) {
             const auto failure = std::current_exception();
+            progress.failure("RX", started, stopping);
             if (!guard.owns_lock()) guard.lock();
 #ifdef IQTAXI_HAS_U230_RX_STOP
             try { std::rethrow_exception(failure); }
@@ -636,17 +991,59 @@ public:
             bool rx_source_fault = false;
 #ifdef IQTAXI_HAS_U230_RX_RECOVERY
             if (!_poisoned) {
-                try { rx_source_fault = ((read(8) >> 4) & 15) == rx_state_fault && read(0x0c) != 0; }
+                try {
+                    const auto rx_status = read(8);
+                    const auto rx_error = read(0x0c);
+                    rx_source_fault = ((rx_status >> 4) & 15) == rx_state_fault && rx_error != 0;
+#ifdef _WIN32
+                    if (rx_source_fault) {
+                        const auto low = read(0x6c);
+                        const auto first_error = low | (uint64_t(read(0x70)) << 32);
+                        const auto tx_state = read_axi(base + 0x108);
+                        const auto tx_packets = read_axi(base + 0x174);
+                        std::fprintf(stderr, "U230_RX_FAULT rx_status=0x%x rx_error=%u tick=%llu tx_status=0x%x tx_packets=%u\n",
+                                     rx_status, rx_error, static_cast<unsigned long long>(first_error), tx_state, tx_packets);
+                    }
+#endif
+                }
                 catch (...) {} // Unknown control/source state stays fail-closed.
             }
 #endif
-            if (rx_source_fault) _rx_fault = true;
-            else _iq_fault = true;
             // Close succeeds only after every DMA completion. EBUSY retains all
             // in-flight buffers and mappings; the session requires recovery.
             if (_rx_ring_owned && !_pcie.ring_close(Direction::Rx)) _rx_ring_owned = false;
+            bool rx_flushed = false;
+#if defined(_WIN32) && defined(IQTAXI_HAS_U230_RX_RECOVERY)
+            // A failed STOP reap can leave a drained source and a released
+            // DMA ring. Preserve the transfer error, but clear this stale source.
+            if (started && !rx_source_fault && !_rx_ring_owned && !_iq_fault && !_poisoned) {
+                try { rx_flushed = flush_drained_rx(); }
+                catch (...) {} // Preserve the original stream error.
+            }
+#endif
+            if (rx_source_fault) _rx_fault = true;
+            else if (!rx_flushed) _iq_fault = true;
             throw;
         }
+    }
+
+    bool r1_initialized(uint32_t rate) const {
+#ifndef U230_CONTROL_ONLY_TEST
+        return _initialized_rate_hz == rate && _ad9361 && _ad9361->is_r1();
+#else
+        return false;
+#endif
+    }
+
+    void validate_tx_profile(const U230TxStreamOptions& options, uint32_t version, uint32_t features) {
+        const bool r1 = (features & 0x200u) != 0;
+        if (!r1 && options.sample_rate_hz > driver::u230::native_max_hz)
+            throw U230StateError("U230 TX rate and R1 gateware mismatch");
+        if (!r1) return;
+        driver::u230::validate_tx_grid(options.channel_mask, options.sample_rate_hz,
+                                      options.first_tick ? options.first_tick : options.lead_ticks, true);
+        if (!r1_initialized(options.sample_rate_hz) || version != 2 || !stream_capabilities().r1_duplex())
+            throw U230StateError("initialize a matching R1 duplex image before TX DMA");
     }
 
     U230TxStreamReport transmit_tx_until_stopped(const U230TxStreamOptions& options,
@@ -657,14 +1054,18 @@ public:
             options.packet_count || !options.use_queued_dma ||
             !options.packets_per_dma || options.packets_per_dma>1024 ||
             options.queue_depth<2 || options.queue_depth>16 ||
-            !options.sample_rate_hz || options.sample_rate_hz>61440000 ||
+            !options.sample_rate_hz || (options.sample_rate_hz > 61440000 && !driver::u230::valid_r1_rate(options.sample_rate_hz)) ||
             stop_timeout.count()<1 || stop_timeout.count()>60000)
             throw std::invalid_argument("invalid U230 ordered TX options or STOP timeout");
 #ifndef IQTAXI_HAS_U230_CANCEL
         throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 library lacks DMA cancellation ABI");
 #else
         using clock=std::chrono::steady_clock;
+        const bool timing = trace_time();
+        const auto stamp = [timing] { return timing ? trace_ns() : 0LL; };
+        const auto enter_ns = stamp();
         std::unique_lock<std::recursive_mutex> guard(_transaction_mutex);
+        const auto locked_ns = stamp();
         if (_iq_fault || _tx_active) throw U230StateError("U230 TX busy/faulted");
         driver::u230::validate_peer_mode(options.channel_mask,options.sample_rate_hz,
                                          _stream_active,_stream_mask,_stream_rate_hz);
@@ -695,14 +1096,32 @@ public:
         auto short_deadline=[] {return clock::now()+std::chrono::milliseconds(100);};
         constexpr uint32_t tx_completion_buffer = 0x80;
         const auto tx_features = read(4);
-        if (!driver::u230::supports_ordered_tx_stop(read(0), tx_features))
+        const auto* live=source.target<driver::u230::LiveTxSource>();
+        const bool elastic = live && live->idle_us;
+        if (elastic && !(tx_features & 0x400u))
+            throw std::system_error(EOPNOTSUPP,std::generic_category(),
+                "U230 elastic TX needs FPGA feature 0x400 in the current mode");
+        const bool monitor = (tx_features & 0x100u)!=0;
+        const auto tx_version = read(0);
+        validate_tx_profile(options, tx_version, tx_features);
+        if (!driver::u230::supports_ordered_tx_stop(tx_version, tx_features))
             throw std::system_error(EOPNOTSUPP,std::generic_category(),"U230 FPGA lacks ordered TX EOB/STOP");
         if (read(8)&busy) throw U230StateError("previous U230 TX session must finish/recover");
+        unsigned preload_packets=0;
+#ifndef _WIN32
+        const char* preload=std::getenv("IQTAXI_U230_RT_TX_PRELOAD");
+        if (live && live->submit_ready && preload && !std::strcmp(preload,"1") &&
+            !(tx_features & tx_completion_buffer) && read(0x7c)==32u*4080u)
+            preload_packets=31;
+#endif
         // Do not touch the TX source or the shared channel mode until the
         // host has acquired the ring. ENOMEM is then a retryable TX-only error.
+        const auto ring_begin_ns = stamp();
         if (_pcie.ring_setup(Direction::Tx, 1, options.queue_depth, options.packets_per_dma*4096))
             throw_errno("setup U230 ordered TX queue");
+        const auto ring_end_ns = stamp();
         bool ring_open=true, started=false;
+        DmaProgress progress;
         uint32_t generation=0;
         unsigned outstanding=0;
         std::array<unsigned,16> pending_words{};
@@ -716,6 +1135,7 @@ public:
                     return driver::u230::QueuedTxCompletion{0,0,-EAGAIN};
                 throw_errno("reap U230 ordered TX");
             }
+            progress.complete(completion.slot);
             if (completion.slot>=options.queue_depth || !pending_words[completion.slot])
                 throw U230StateError("U230 TX DMA terminal for unowned slot " + std::to_string(completion.slot));
             const auto submitted=pending_words[completion.slot];
@@ -753,6 +1173,8 @@ public:
             check_deadline(deadline);
             close_ring();
         };
+        auto* history = _tx_history.enabled() && driver::u230::latency_enabled() ? &_tx_history : nullptr;
+        if (history) history->reset();
         const auto snapshot_before_cleanup=[&]() noexcept {
             try {
                 std::unique_lock<std::recursive_mutex> lock(_transaction_mutex,std::try_to_lock);
@@ -780,19 +1202,70 @@ public:
                         const uint64_t lo=sample(low);
                         return lo | (uint64_t(sample(high))<<32);
                     };
-                    detail << " player=" << sample(0x48) << " played=" << wide(0x60,0x80)
-                           << " first_tick=" << wide(0x64,0x68) << " last_tick=" << wide(0x6c,0x70)
-                           << " fault_tick=" << wide(0x88,0x8c) << " fault_target=" << wide(0x90,0x94)
-                           << " fault_flags=0x" << std::hex << sample(0x84)
-                           << " reader_status=0x" << sample(0x98);
+                    const auto player = sample(0x48);
+                    detail << " player=" << player << " played=" << wide(0x60,0x80)
+                           << " first_tick=" << wide(0x64,0x68) << " last_tick=" << wide(0x6c,0x70);
+                    const auto tick = wide(0x88,0x8c), target = wide(0x90,0x94);
+                    const auto flags = sample(0x84), reader = sample(0x98);
+                    detail << " fault_tick=" << tick << " fault_target=" << target
+                           << " fault_flags=0x" << std::hex << flags << " reader_status=0x" << reader;
+                    if (flags & 0x80000000u) {
+                        const char* wait = "unknown";
+                        if (monitor) {
+                            const auto bus=sample(0xa0);
+                            if (bus & 0x80000000u) {
+                                const auto tail=wide(0xa4,0xa8);
+                                detail << " bus_fault=0x" << bus << std::dec << " tail_tick=" << tail
+                                       << " wait_start_cycle=" << sample(0xac) << " wait_end_cycle=" << sample(0xb0)
+                                       << " wait_cycles_mod32=" << sample(0xb4) << " stall_cycles_mod32=" << sample(0xb8);
+                                if (player==2 && (bus & 0x40000000u) && tail==tick) wait="1";
+                            }
+                        } else if (reader & (1u<<29)) {
+                            wait=(reader & (1u<<28)) ? "1" : "0";
+                        }
+                        detail << " target_valid=" << (flags & 1) << " wait_successor=" << wait;
+                        if (history && player == 1 && (flags & 1))
+                            history->print("late_target",target);
+                        if (history && player == 2) {
+                            history->print("missing",tick);
+                            // A guarded tail needs a successor or EOB. Inspect the
+                            // adjacent DMA even on legacy images lacking bit 29.
+                            const uint64_t stride = (tx_features & 0x200u) ? 2 : 1;
+                            if (tick <= UINT64_MAX-stride && history->find(tick) != history->find(tick+stride))
+                                history->print("next",tick+stride);
+                        }
+                    }
                 } catch (const std::exception& e) {detail << " snapshot_failed=" << e.what();}
                 std::fprintf(stderr,"%s\n",detail.str().c_str());
             } catch (const std::exception& e) {
                 std::fprintf(stderr,"U230_TX_PRE_CLEANUP snapshot_failed=%s\n",e.what());
             } catch (...) {}
         };
+#ifdef _WIN32
+        struct StartupSubmit {
+            unsigned bytes;
+            clock::duration offset, elapsed;
+            driver::u230::WindowsIoctlTiming ioctl;
+        };
+        std::array<StartupSubmit, 2> startup_submits{};
+        unsigned startup_count = 0;
+        uint64_t startup_tick = 0;
+        const auto log_startup = [&] {
+            const auto us = [](auto value) {
+                return static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(value).count());
+            };
+            for (unsigned i = 0; i < startup_count; ++i) {
+                const auto& submit = startup_submits[i];
+                std::fprintf(stderr, "U230_TX_STARTUP submit=%u bytes=%u first_tick=%llu offset_us=%lld ioctl_us=%lld call_us=%lld wait_us=%lld pending=%d\n",
+                             i + 1, submit.bytes, static_cast<unsigned long long>(startup_tick),
+                             us(submit.offset), us(submit.elapsed), us(submit.ioctl.submit),
+                             us(submit.ioctl.wait), submit.ioctl.pending);
+            }
+        };
+#endif
         try {
             command(7,short_deadline());
+            const auto flush_end_ns = stamp();
             try {
                 driver::u230::prepare_channel_mode(true,options.channel_mask,options.sample_rate_hz,
                     _stream_active,_stream_mask,_stream_rate_hz,
@@ -803,25 +1276,70 @@ public:
             generation=dma_ring_status(true).generation;
             if (!generation) throw U230StateError("U230 TX ring has no active generation");
             write(0x20,0);
-            const auto before=clock::now();
-            command(6,short_deadline());
-            const uint64_t now=uint64_t(read(0x50)) | (uint64_t(read(0x54))<<32);
-            const auto after=clock::now();
+            if (tx_features & 0x400u) write(0x24,elastic ? 1 : 0);
+            const auto snapshot_begin_ns = stamp();
+            const auto sample=driver::u230::tx_launch_sample(options.first_tick,options.sample_rate_hz,[&]{
+                const auto begin=clock::now();
+                command(6,short_deadline());
+                const uint64_t tick=uint64_t(read(0x50)) | (uint64_t(read(0x54))<<32);
+                const auto end=clock::now();
+                if (timing && options.first_tick && (tick>=options.first_tick ||
+                    end>=driver::u230::checked_startup_deadline(begin,options.first_tick-tick,options.sample_rate_hz)))
+                    std::fprintf(stderr,"U230_TX_CLOCK_WINDOW target=%llu tick=%llu elapsed_us=%lld\n",
+                        (unsigned long long)options.first_tick,(unsigned long long)tick,
+                        (long long)std::chrono::duration_cast<std::chrono::microseconds>(end-begin).count());
+                return driver::u230::TxClockSample{tick,begin,end};
+            });
+            const auto now=sample.tick;
+            const auto before=sample.before, after=sample.after;
             if (!options.first_tick && options.lead_ticks>UINT64_MAX-now)
                 throw std::invalid_argument("TX lead crosses the 64-bit timestamp wrap");
             const auto first=options.first_tick ? options.first_tick : now+options.lead_ticks;
-            if (first<=now) throw std::invalid_argument("TX first timestamp is not in the future");
+            // Keep one record per launch. No per-packet logging or extra control transactions.
+            if (timing)
+                std::fprintf(stderr,"U230_TIME tx_launch target=%llu now=%llu batch=%u ns=%lld"
+                    " enter_ns=%lld locked_ns=%lld ring_begin_ns=%lld ring_end_ns=%lld"
+                    " flush_end_ns=%lld snapshot_begin_ns=%lld\n",
+                    (unsigned long long)first,(unsigned long long)now,options.packets_per_dma,stamp(),
+                    enter_ns,locked_ns,ring_begin_ns,ring_end_ns,flush_end_ns,snapshot_begin_ns);
+            if (first<=now) throw std::invalid_argument(
+                "TX first timestamp is not in the future: requested=" + std::to_string(first) +
+                " current=" + std::to_string(now) + " rate=" + std::to_string(options.sample_rate_hz) +
+                " explicit=" + std::to_string(options.first_tick != 0));
             const auto launch=driver::u230::checked_startup_deadline(before+(after-before)/2,
                                                   first-now,options.sample_rate_hz);
             guard.unlock();
+#ifdef _WIN32
+            startup_tick = first;
+#endif
+            std::function<uint32_t()> player_status;
+            const auto* watch = std::getenv("IQTAXI_U230_TX_WATCH");
+            const bool feedback=live && live->policy==driver::u230::TxPolicy::feedback;
+            if ((watch && !std::strcmp(watch, "1")) || (monitor && feedback)) {
+                player_status = [&] { return read_axi(base+(monitor ? 0x9c : 8), short_deadline()); };
+            }
             auto result=driver::u230::run_tx_ordered_pump(options,first,launch,stop_timeout,
                 [&](unsigned slot){return _pcie.ring_buffer(Direction::Tx, slot);},
                 [&](unsigned slot,unsigned bytes){
                     if (slot>=options.queue_depth || pending_words[slot])
                         throw U230StateError("U230 TX DMA submit for unavailable slot " + std::to_string(slot));
                     const auto words=bytes/4;
+#ifdef _WIN32
+                    auto* startup = startup_count < startup_submits.size() ? &startup_submits[startup_count] : nullptr;
+                    const auto submit_begin = startup ? clock::now() : clock::time_point{};
+                    if (_pcie.ring_submit(Direction::Tx, slot, words, startup ? &startup->ioctl : nullptr))
+                        throw_errno("submit U230 ordered TX");
+                    if (startup) {
+                        startup->bytes = bytes;
+                        startup->offset = submit_begin-launch;
+                        startup->elapsed = clock::now()-submit_begin;
+                        ++startup_count;
+                    }
+#else
                     if (_pcie.ring_submit(Direction::Tx, slot, words)) throw_errno("submit U230 ordered TX");
+#endif
                     pending_words[slot]=words;
+                    ++progress.submitted;
                     ++outstanding;
                 },reap,[&]{started=true;command(1,short_deadline());},should_stop,
                 [&](clock::time_point deadline,bool has_payload){
@@ -833,7 +1351,14 @@ public:
                     if ((status&errors) || bool(status&muted)==bool(status&rejected))
                         throw U230StateError("invalid U230 unstarted TX STOP acknowledgement");
                     return bool(status&muted);
-                },produce,(tx_features & tx_completion_buffer) != 0,source);
+                },produce,(tx_features & tx_completion_buffer) != 0,source,player_status,history,monitor,preload_packets,
+                [&] {
+                    std::lock_guard<std::recursive_mutex> lock(_transaction_mutex);
+                    const auto begin=clock::now();
+                    command(6,short_deadline());
+                    const auto tick=uint64_t(read(0x50)) | (uint64_t(read(0x54))<<32);
+                    return driver::u230::TxClockSample{tick,begin,clock::now()};
+                });
             const auto deadline=result.deadline;
             auto& report=result.report;
             if (started) {
@@ -849,20 +1374,38 @@ public:
                 const uint64_t count=uint64_t(read(0x60)) | (uint64_t(read(0x80))<<32);
                 const uint64_t played_first=uint64_t(read(0x64)) | (uint64_t(read(0x68))<<32);
                 const uint64_t played_last=uint64_t(read(0x6c)) | (uint64_t(read(0x70))<<32);
+                const bool valid_last = elastic ? played_last>=report.last_tick : played_last==report.last_tick;
                 if (read(0x48) || read(0x0c) || count!=report.samples_per_channel ||
-                    played_first!=report.first_tick || played_last!=report.last_tick ||
+                    played_first!=report.first_tick || !valid_last ||
                     (!result.unstarted && read(0x74)!=report.packets))
                     throw U230StateError("U230 TX STOP DAC snapshot does not match sealed prefix");
+                if (elastic) {
+                    std::fprintf(stderr,"U230_TX_CONTINUITY elastic played=%llu zero_fill_samples=%llu first=%llu last=%llu\n",
+                        (unsigned long long)count,(unsigned long long)(played_last-report.last_tick),
+                        (unsigned long long)played_first,(unsigned long long)played_last);
+                    report.last_tick=played_last;
+                }
             }
+            if (live && (player_status || feedback))
+                std::fprintf(stderr,"U230_TX_POLICY active=%s monitor=%u dma_count=%llu samples=%llu\n",
+                    feedback && monitor ? "feedback" : live->take_ready ? "batch" : "legacy",
+                    unsigned(monitor),(unsigned long long)report.dma_count,(unsigned long long)report.samples_per_channel);
             settle(deadline,result.unstarted);
             if (started) command(7,deadline);
             check_deadline(deadline);
             guard.lock();
             _tx_active=false;
+#ifdef _WIN32
+            log_startup();
+#endif
             return report;
         } catch (...) {
             const auto failure=std::current_exception();
+            progress.failure("TX", started, false);
             if (guard.owns_lock()) guard.unlock();
+#ifdef _WIN32
+            log_startup();
+#endif
             if (started) snapshot_before_cleanup();
             try {
                 const auto deadline=clock::now()+std::chrono::seconds(1);
@@ -893,7 +1436,7 @@ public:
         if (!produce || !options.packet_count || !options.packets_per_dma ||
             options.packets_per_dma > 1024 || options.queue_depth<2 || options.queue_depth>16 ||
             !driver::u230::valid_channel_mask(options.channel_mask) ||
-            !options.sample_rate_hz || options.sample_rate_hz > 61440000)
+            !options.sample_rate_hz || (options.sample_rate_hz > 61440000 && !driver::u230::valid_r1_rate(options.sample_rate_hz)))
             throw std::invalid_argument("invalid U230 TX options/producer");
         std::unique_lock<std::recursive_mutex> guard(_transaction_mutex);
         if (_iq_fault || _tx_active) throw std::runtime_error("U230 TX busy/faulted");
@@ -921,7 +1464,9 @@ public:
             }
         };
         const auto tx_csr_version = read(0);
-        if ((tx_csr_version != 1 && tx_csr_version != 2) || (read(4)&7) != 7)
+        const auto tx_features = read(4);
+        validate_tx_profile(options, tx_csr_version, tx_features);
+        if ((tx_csr_version != 1 && tx_csr_version != 2) || (tx_features&7) != 7)
             throw std::runtime_error("timed TX FPGA capability unavailable");
         if (read(8)&1) throw std::runtime_error("previous TX session must finish/recover");
         command(7);
@@ -1309,6 +1854,12 @@ public:
         }
         return generation;
     }
+    uint32_t stream_sample_rate()
+    {
+        std::lock_guard<std::recursive_mutex> guard(_transaction_mutex);
+        return _initialized_rate_hz;
+    }
+
     bool valid_sample_time(const U230TimeSnapshot& time) const
     {
         return _initialized_rate_hz && _sample_time_epoch == time.epoch;
@@ -1676,6 +2227,7 @@ private:
             return std::min<long long>(5000,std::chrono::ceil<std::chrono::milliseconds>(left).count());
         };
         const auto send_timeout=remaining_ms(); // No request issued if the budget is already spent.
+        const char* phase = "H2C";
         req.seq = ++_next_seq;
         const auto packet = driver::u230::encode_request(req);
         std::array<uint32_t, 8> tx{};
@@ -1690,6 +2242,7 @@ private:
             if (sent != 8) throw std::runtime_error("U230 ch0 H2C returned a short DWORD count");
 
             errno = 0;
+            phase = "C2H";
             const int received = _pcie.block_read(0, rx.data(), 8, remaining_ms());
             if (received < 0) throw_errno("U230 ch0 C2H control response");
             if (received != 8) throw std::runtime_error("U230 ch0 C2H returned a short DWORD count");
@@ -1705,6 +2258,11 @@ private:
                     << " address=0x" << req.address << " response_dwords=";
             for (const auto word : rx) message << " 0x" << word;
             throw driver::u230::protocol_error(message.str());
+        } catch (const std::exception& error) {
+            _poisoned = true;
+            std::fprintf(stderr,"U230_CONTROL_FAILURE monotonic_ns=%lld phase=%s seq=%u address=0x%x cause=%s\n",
+                trace_ns(),phase,unsigned(req.seq),unsigned(req.address),error.what());
+            throw;
         } catch (...) {
             _poisoned = true;
             throw;
@@ -1789,6 +2347,9 @@ private:
     unsigned _board_services_abi = 0;
     bool _stream_active = false;
     bool _tx_active = false;
+    // Allocate and touch before the first timed START. 4096 submissions
+    // cover >100 ms even at 30.72 MS/s 1T with single-packet descriptors.
+    driver::u230::TxHistory _tx_history{driver::u230::latency_enabled() ? 4096u : 0u};
     uint32_t _initialized_rate_hz = 0;
     uint32_t _stream_rate_hz = 0, _tx_rate_hz = 0;
     uint32_t _stream_mask = 1, _tx_mask = 1;
@@ -1864,13 +2425,21 @@ U230RfConfiguration U230ControlDevice::tuneRfWithActiveStream(const U230RfConfig
 int32_t U230ControlDevice::setRxGain(size_t channel, int32_t gain_db) { return _impl->set_rx_gain(channel, gain_db); }
 uint32_t U230ControlDevice::setTxAttenuation(size_t channel, uint32_t attenuation_mdB) { return _impl->set_tx_attenuation(channel, attenuation_mdB); }
 U230RfStreamReport U230ControlDevice::configureRfStream(const U230RfStreamOptions& options) { return _impl->configure_rf_stream(options); }
+void U230ControlDevice::enableR1Tx(U230R1Route route) { _impl->enable_r1_tx(route); }
 void U230ControlDevice::muteRfTx() { _impl->mute_rf_tx(); }
+U230RxStreamReport U230ControlDevice::probePhysical1R1TRx() { return _impl->probe_physical_1r1t(true,true); }
+void U230ControlDevice::probePhysical1R1T(bool double_rate) { _impl->probe_physical_1r1t(double_rate); }
+U230Ad9361Report U230ControlDevice::initializePhysicalMode(U230PhysicalMode mode, const U230Ad9361Options& options) {
+    return _impl->initialize_ad9361(options, false, mode);
+}
 U230Ad9361Report U230ControlDevice::initializeAd9361(const U230Ad9361Options& options) { return _impl->initialize_ad9361(options); }
 #endif
 const U230ControlInfo& U230ControlDevice::info() const { return _impl->info(); }
 U230RxRecoveryReport U230ControlDevice::recoverRx(std::chrono::milliseconds timeout) { return _impl->recover_rx(timeout); }
+void U230ControlDevice::prepareRxRestart() { _impl->prepare_rx_restart(); }
 U230StreamCapabilities U230ControlDevice::getStreamCapabilities() { return _impl->stream_capabilities(); }
 U230TimeSnapshot U230ControlDevice::getTimeSnapshot() { return _impl->time_operation(1); }
+uint32_t U230ControlDevice::getStreamSampleRate() { return _impl->stream_sample_rate(); }
 U230TimeSnapshot U230ControlDevice::getTimeSnapshotWithRate(bool& rate_valid) {
     return _impl->get_time_with_rate(rate_valid);
 }
@@ -1950,6 +2519,8 @@ void U230ControlDevice::writeAxi32(uint32_t address, uint32_t value)
 {
     if (address == driver::u230::axi_stream_base + 0x3c && value == 9)
         throw U230StateError("use recoverRx() to settle and guard RX DMA before RECOVER_RX");
+    if (address == 0x44a200a4)
+        throw U230StateError("use initializePhysicalMode for the physical format register");
     _impl->write_axi(address, value);
 }
 

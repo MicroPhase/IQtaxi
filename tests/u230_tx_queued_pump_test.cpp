@@ -99,7 +99,7 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
             const auto* packet = buffers.at(slot).data();
             if (bytes == 16) {
                 assert(slot == 2 && exhausted && submitted == produced);
-                assert(driver::u230::iq_load_le(packet, 8) == (0x55e4000000000010ULL | (uint64_t(submitted) << 32)));
+                assert(driver::u230::iq_load_le(packet, 8) == (0x55e4000000000010ULL | (uint64_t(uint16_t(submitted)) << 32)));
                 assert(driver::u230::iq_load_le(packet + 8, 8) == 0);
                 ++markers;
             } else {
@@ -107,8 +107,8 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
                 lengths.push_back(bytes / packet_size);
                 for (unsigned offset = 0; offset < bytes; offset += packet_size) {
                     const auto header = driver::u230::decode_iq_header(packet + offset, packet_size, true);
-                    assert(header.seq == submitted && header.timestamp == 1000 + submitted * 510);
-                    assert(packet[offset + 16] == submitted + 1);
+                    assert(header.seq == uint16_t(submitted) && header.timestamp == 1000ULL + submitted * 510ULL);
+                    assert(packet[offset + 16] == uint8_t(submitted + 1));
                     ++submitted;
                 }
             }
@@ -137,9 +137,133 @@ static void ordered_source_drains_complete_packets(unsigned total, bool buffered
     assert(result.report.last_tick == (total ? 999u + total * 510 : 0u));
 }
 
+static void check_submit_intervals()
+{
+    driver::u230::TxSubmitIntervals intervals;
+    constexpr uint64_t tick = 0x100000007ULL;
+    intervals.record(10, 80, 90, 100, tick);
+    assert(intervals.gap.n == 0);
+    intervals.record(900, 1800, 1850, 2000, tick + 3060);
+    intervals.record(2010, 2011, 2012, 2013, tick + 6120);
+    assert(intervals.gap.n == 2 && intervals.gap.low == 13 && intervals.gap.high == 1900);
+    assert(intervals.worst.tick == tick + 3060 && intervals.worst.end_us == 2000);
+    assert(intervals.worst.pre_fill_us == 800 && intervals.worst.fill_us == 900);
+    assert(intervals.worst.pre_submit_us == 50 && intervals.worst.submit_us == 150);
+    intervals.record(2013, 2013, 2013, 2013, tick + 9180);
+    assert(intervals.gap.n == 3 && intervals.gap.low == 0 && intervals.worst.end_us == 2000);
+}
+
+static void detects_running_fault(unsigned status, bool before_launch) {
+    using namespace std::chrono_literals;
+    using clock = std::chrono::steady_clock;
+    api::U230TxStreamOptions opts;
+    opts.packet_count=0; opts.packets_per_dma=1; opts.queue_depth=3;
+    std::array<std::array<uint8_t,4096>,3> buffers{};
+    std::deque<driver::u230::QueuedTxCompletion> pending;
+    unsigned iq=0, markers=0, probes=0;
+    driver::u230::TxHistory history(16);
+    bool failed=false;
+    try {
+        driver::u230::run_tx_ordered_pump(opts, 1000, clock::now()+(before_launch ? 2s : -2s),
+            100ms, [&](unsigned slot){return buffers.at(slot).data();},
+            [&](unsigned slot, unsigned bytes) {
+                pending.push_back({slot,bytes,0});
+                if (bytes==16) ++markers; else ++iq;
+            },
+            [&](auto){auto item=pending.front(); pending.pop_front(); return item;},
+            []{}, [&]{return iq>=5;}, [](auto,bool){return false;},
+            [](uint8_t*,size_t,uint64_t){}, true, {}, [&]{++probes; return status;}, &history);
+    } catch (const std::runtime_error& e) {
+        failed=std::string(e.what()).find("parser/player fault during playback")!=std::string::npos;
+    }
+    const bool fault=!before_launch && (status & 0x18);
+    assert(failed==fault);
+    assert(probes==(before_launch ? 0u : 1u));
+    assert(iq==(fault ? 1u : 5u) && markers==(fault ? 0u : 1u));
+    if (driver::u230::latency_enabled()) {
+        const auto* first = history.find(1000);
+        assert(first && first->end_us && (first->reaped_us == 0) == fault);
+        assert(!history.find(1000 + iq * driver::u230::ticks_per_packet(opts.channel_mask)));
+    }
+}
+
+static void check_first_fault_history() {
+    using namespace driver::u230;
+    TxHistory history(3);
+    constexpr uint64_t tick = 0x100000001ULL;
+    TxBatchTiming batch;
+    batch.take({100,7520,7533,600,102,7525,true});
+    batch.take({7534,7521,7536,0,7536,7525,false});
+    history.post(0, tick, 1020, 50, 55, 0, {});
+    history.reap(0, 60);
+    history.post(0, tick+1020, 3060, 7533, 7539, 7484, batch);
+    history.post(1, tick+4080, 1020, 32000, 32001, 24462, {});
+    assert(history.find(tick+1019)->reaped_us == 60);
+    const auto* next = history.find(tick+1020);
+    assert(next && next->batch.wait_us == 7420 && next->batch.partial == 600);
+    // A later packet can have higher age simply because it waited in the
+    // queue. Preserve the actual waiter across a batch and DMA slot reuse.
+    assert(next->batch.handoff.partial == 600 && next->batch.handoff.waited);
+    assert(next->batch.handoff.published_us == 7525);
+    assert(next->batch.handoff.dispatch_us() == 8);
+    assert(next->batch.lock_us == 2 && next->batch.age_us == 15);
+    assert(next->gap_us == 7484 && next->reaped_us == 0);
+    history.reap(0, 32012);
+    assert(history.find(tick+4079)->reaped_us == 32012);
+    assert(!history.find(tick+5100));
+    history.post(0, tick+5100, 510, 33000, 33005, 1004, {});
+    assert(!history.find(tick) && history.find(tick+5609));
+    history.reset();
+    assert(!history.find(tick+5100));
+}
+
+// Three packets per DMA. A completion returns host memory, not a TX RAM
+// slot. The eleventh batch would exceed 31 packets plus the reserved EOB.
+static void startup_credit_bounds_iq_before_launch(bool enable) {
+    using namespace std::chrono_literals;
+    using clock=std::chrono::steady_clock;
+    api::U230TxStreamOptions opts;
+    opts.packet_count=0; opts.packets_per_dma=3; opts.queue_depth=3;
+    opts.channel_mask=1; opts.sample_rate_hz=7680000;
+    std::vector<std::vector<uint8_t>> slots(3,std::vector<uint8_t>(3*4096));
+    std::deque<driver::u230::QueuedTxCompletion> pending;
+    unsigned produced=0, early=0, sent=0, markers=0;
+    const auto launch=clock::now()+50ms;
+    auto result=driver::u230::run_tx_ordered_pump(opts,30720,launch,200ms,
+        [&](unsigned slot){return slots.at(slot).data();},
+        [&](unsigned slot,unsigned bytes){
+            if(bytes==16) {
+                assert(slot==2 && sent==33);
+                ++markers;
+            } else {
+                assert(slot<2 && bytes==12288);
+                for(auto req:pending) assert(req.slot!=slot);
+                if(clock::now()<launch) early+=3;
+                auto header=driver::u230::decode_iq_header(slots[slot].data(),4096,true);
+                assert(header.timestamp==30720+sent*1020);
+                sent+=3;
+            }
+            pending.push_back({slot,bytes,0});
+        },
+        [&](auto){assert(!pending.empty()); auto c=pending.front();pending.pop_front();return c;},
+        []{}, {}, [](auto,bool){assert(false);return false;}, {},false,
+        [&](uint8_t*,size_t,uint64_t){return produced++<33;},
+        {},nullptr,false,enable ? 31u : 0u);
+    assert(early==(enable ? 30u : 3u));
+    assert(markers==1 && pending.empty() && result.report.packets==33);
+}
+
 int main() {
+ startup_credit_bounds_iq_before_launch(false);
+ startup_credit_bounds_iq_before_launch(true);
+    check_first_fault_history();
+    detects_running_fault(0x9,false);
+    detects_running_fault(0x11,false);
+    detects_running_fault(0x1,false);
+    detects_running_fault(0x9,true);
+    check_submit_intervals();
  for (bool buffered : {false, true}) {
-     for (unsigned total : {0u, 5u, 8u, 13u, 16u})
+     for (unsigned total : {0u, 5u, 8u, 13u, 16u, 65539u})
          ordered_source_drains_complete_packets(total, buffered);
  }
  buffered_tx_submits_before_launch();

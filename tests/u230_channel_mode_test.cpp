@@ -41,8 +41,48 @@ int main() {
     rejected([]{checked_last_tick(0,0,1020);});
     using Clock=std::chrono::steady_clock;
     const auto anchor=Clock::time_point(std::chrono::seconds(1));
+    // Reproduce the 25 PRB case. A 1.522 ms snapshot overlaps the
+    // requested tick even though the returned counter has 6224 ticks left.
+    const auto sample = [&](uint64_t tick, unsigned us){
+        return TxClockSample{tick,anchor,anchor+std::chrono::microseconds(us)};
+    };
+    // A 421 us snapshot midpoint would release the second DMA 210 us
+    // late, after the first 16 packets (133 us) have already run out.
+    for (auto rate : {61440000u,122880000u}) {
+        const auto step=rate==61440000 ? 510u : 1020u;
+        const auto first=uint64_t(rate)/500;
+        const auto expected=anchor+std::chrono::milliseconds(2);
+        check(tx_continuation_deadline(sample(0,421),first,rate,step)==expected);
+        check(tx_continuation_deadline(sample(first,421),first,rate,step)==sample(first,421).after);
+        const auto bounded=tx_continuation_deadline(sample(0,1200),first,rate,step);
+        check(bounded>expected+std::chrono::microseconds(330) &&
+              bounded<expected+std::chrono::microseconds(340));
+    }
+    unsigned calls=0;
+    auto good=tx_launch_sample(803406,7680000,[&]{++calls;return sample(797182,120);});
+    check(good.tick==797182 && calls==1);
+    calls=0;
+    auto refreshed=tx_launch_sample(803406,7680000,[&]{
+        return ++calls==1 ? sample(797182,1522) : sample(801000,100);
+    });
+    check(refreshed.tick==801000 && calls==2);
+    calls=0;
+    rejected([&]{tx_launch_sample(803406,7680000,[&]{
+        return ++calls==1 ? sample(797182,1522) : sample(803406,100);
+    });});
+    check(calls==2);
+    calls=0;
+    rejected([&]{tx_launch_sample(803406,7680000,[&]{++calls; return sample(797182,1522);});});
+    check(calls==2);
+    calls=0;
+    check(tx_launch_sample(0,7680000,[&]{++calls;return sample(797182,1522);}).tick==797182 && calls==1);
     check(checked_startup_deadline(anchor,61440000,61440000)==anchor+std::chrono::seconds(1));
     check(checked_startup_deadline(anchor,3,2)==anchor+std::chrono::milliseconds(1500));
+    check(sdr::api::u230ScaleTime(UINT64_MAX, UINT64_MAX, UINT64_MAX) == UINT64_MAX);
+    check(sdr::api::u230ScaleTime(UINT64_MAX, 2, 3) == 12297829382473034410ull);
+    rejected([]{sdr::api::u230ScaleTime(UINT64_MAX, 2, 1);});
+    check(checked_startup_deadline(Clock::time_point::min(), 1, 1) ==
+          Clock::time_point::min() + std::chrono::seconds(1));
     rejected([&]{checked_startup_deadline(anchor,UINT64_MAX,1);});
     rejected([&]{checked_startup_deadline(anchor,UINT64_MAX,61440000);});
     rejected([&]{checked_startup_deadline(Clock::time_point::max()-std::chrono::nanoseconds(10),1,1);});
