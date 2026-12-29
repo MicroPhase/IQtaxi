@@ -1,4 +1,5 @@
 #include "u230_ad9361_controller.hpp"
+#include "u230_r1_rate.hpp"
 #include "u230_rf_path.hpp"
 #include "sdr/api/U230ControlDevice.hpp"
 #include <algorithm>
@@ -63,6 +64,8 @@ public:
     u230_noos_context context;
     ad9361_rf_phy* phy=nullptr;
     bool ready=false;
+    bool r1_dma=false, r1_loop=false;
+    bool r1_rx() const { return adc_init.num_channels == 2; }
     const char* stage="idle";
     api::U230Ad9361Report report{};
     struct axi_adc_init adc_init{"u230-ad9361-rx",rx_base,4};
@@ -79,7 +82,19 @@ public:
         uint8_t p[]={uint8_t(address>>8),uint8_t(address),0};
         check(context.spi_transfer(p,3),"SPI read"); return p[2];
     }
-    void cleanup() noexcept { if(phy){ad9361_remove(phy);phy=nullptr;} ready=false; }
+    void cleanup() noexcept {
+        if (phy) {
+            if (r1_dma) {
+                try { mute_rf_tx(); }
+                catch (const std::exception& e) { std::cerr<<"R1_MUTE_FAILED "<<e.what()<<'\n'; }
+            }
+            ad9361_remove(phy);
+            phy=nullptr;
+        }
+        ready=false;
+        r1_dma=false;
+        r1_loop=false;
+    }
     void board_preflight() {
         // Board sequencing continues while RESETB is low; require power/ref/hold.
         uint32_t status=0;
@@ -90,6 +105,14 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if((status&7)!=7) throw std::runtime_error("board power/refclock/hold not ready status="+std::to_string(status));
+        // The U230 AXI AD9361 instance is the sync master (ID=0). Check
+        // both read-only IDs before any no-OS read/modify/write. A stuck
+        // low-order bit can pass the version check but alter the DAC route.
+        const auto rx_id = read(rx_base+4);
+        const auto tx_id = read(tx_base+4);
+        if (rx_id || tx_id)
+            throw std::runtime_error("AXI AD9361 readback failed: expected RX/TX core ID 0, got "+
+                                     std::to_string(rx_id)+"/"+std::to_string(tx_id));
         check(context.gpio_set_direction(0,true,true),"release AD9361 RESETB");
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
         status=read(rf_base+4);
@@ -101,25 +124,127 @@ public:
         if((report.rx_core_version>>16)<8 || (report.tx_core_version>>16)<8)
             throw std::runtime_error("AXI AD9361 core version unsupported");
     }
-    void check_ready() {
+    void check_ready(bool single=false) {
         report.rx_pll=spi(0x247);report.tx_pll=spi(0x287);
         if(!(report.rx_pll&2) || !(report.tx_pll&2)) throw std::runtime_error("RFPLL not locked");
         const auto port=spi(REG_PARALLEL_PORT_CONF_3);
-        if(!phy->pdata->rx2tx2 || !(port&LVDS_MODE) || (port&(SINGLE_DATA_RATE|SINGLE_PORT_MODE)) ||
-           (read(rx_base+0x44)&AXI_ADC_R1_MODE) || (read(tx_base+0x48)&(1u<<5)))
-            throw std::runtime_error("AD9361/AXI core mode is not 2R2T LVDS DDR");
+        const bool rx_single=(read(rx_base+0x44)&AXI_ADC_R1_MODE)!=0;
+        const bool tx_single=(read(tx_base+0x48)&(1u<<5))!=0;
+        if(bool(phy->pdata->rx2tx2)==single || !(port&LVDS_MODE) ||
+           (port&(SINGLE_DATA_RATE|SINGLE_PORT_MODE)) || rx_single!=single || tx_single!=single)
+            throw std::runtime_error("AD9361/AXI LVDS DDR mode mismatch");
+        if(single) {
+            uint32_t attenuation=0;
+            check(ad9361_get_tx_attenuation(phy,TX1,&attenuation),"read TX1 mute");
+            const auto expected = r1_dma ? AXI_DAC_DATA_SEL_DMA : AXI_DAC_DATA_SEL_ZERO;
+            const auto i_source=read(tx_base+0x418), q_source=read(tx_base+0x458);
+            const bool loop=(spi(REG_OBSERVE_CONFIG) & DATA_PORT_LOOP_TEST_ENABLE)!=0;
+            if (((!r1_dma || r1_loop) && attenuation!=89750) ||
+                i_source!=expected || q_source!=expected || loop!=r1_loop)
+                throw std::runtime_error("unexpected R1 TX1 route or attenuation: mdB="+
+                    std::to_string(attenuation)+" I="+std::to_string(i_source)+
+                    " Q="+std::to_string(q_source)+" expected="+std::to_string(expected)+
+                    " loop="+std::to_string(loop)+" expected_loop="+std::to_string(r1_loop));
+            const auto rx=spi(REG_RX_ENABLE_FILTER_CTRL)>>6;
+            const auto tx=spi(REG_TX_ENABLE_FILTER_CTRL)>>6;
+            const auto rate=read(tx_base+0x4c)&0xff;
+            std::cout<<"U230_R1_MODE rx_mask="<<rx<<" tx_mask="<<tx
+                     <<" adc_r1="<<rx_single<<" dac_r1="<<tx_single<<" dac_rate="<<rate<<'\n';
+            if(rx!=1 || tx!=1 || rate!=1)
+                throw std::runtime_error("expected physical RX1/TX1 and DAC rate 1");
+        }
         report.rx_core_status=read(rx_base+0x5c);report.tx_core_status=read(tx_base+0x5c);
         if((read(rx_base+0x40)&3)!=3 || (read(tx_base+0x40)&3)!=3 ||
            !(report.rx_core_status&1) || !(report.tx_core_status&1))
             throw std::runtime_error("AXI RX/TX reset/status not ready");
     }
+    // Compare recovered clocks against a PN-tested 2R2T reference on
+    // this board. PCIe user_clk is nominally 125 MHz, not a frequency standard.
+    uint32_t link_reference=0;
+    uint8_t native_rx_delay=0, native_tx_delay=0, fast_rx_delay=0, fast_tx_delay=0;
+    static bool near_hz(uint32_t readback, uint32_t nominal, uint32_t tolerance=2) {
+        return readback > nominal ? readback-nominal <= tolerance : nominal-readback <= tolerance;
+    }
+    uint32_t measure_link(const char* phase) {
+        std::array<uint32_t,7> counts{};
+        for(auto& count:counts) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            count=read(rx_base+AXI_ADC_REG_CLK_FREQ);
+        }
+        std::sort(counts.begin(),counts.end());
+        const auto median=counts[counts.size()/2];
+        std::cout<<"U230_LINK_CLOCK phase="<<phase<<" min="<<counts.front()
+                 <<" median="<<median<<" max="<<counts.back()<<'\n';
+        if(!median || counts.back()-counts.front()>median/500)
+            throw std::runtime_error("unstable LVDS clock counter");
+        return median;
+    }
+    void verify_link_clock(uint32_t sample_hz) {
+        const auto count=measure_link(sample_hz<=u230::native_max_hz?"single":"double");
+        const auto expected=uint32_t((uint64_t(link_reference)*sample_hz+u230::r1_max_hz/2)/u230::r1_max_hz);
+        if(!link_reference || !near_hz(count,expected,expected/1000))
+            throw std::runtime_error("1R1T LVDS ratio to 2R2T reference differs by >0.1%");
+    }
+    void probe_double_rate(uint8_t rx_delay,uint8_t tx_delay, uint32_t hz = u230::r1_max_hz, uint32_t check_ms = 0) {
+        const auto plan = u230::r1_clock_plan(hz);
+        stage="1R1T 2x clock preflight";
+        const auto rx=spi(REG_RX_ENABLE_FILTER_CTRL);
+        const auto tx=spi(REG_TX_ENABLE_FILTER_CTRL);
+        std::array<uint32_t,6> r{},t{};
+        check(ad9361_get_trx_clock_chain(phy,r.data(),t.data()),"read base clock chain");
+        std::cout<<"U230_R1_BASE rx=0x"<<std::hex<<unsigned(rx)<<" tx=0x"<<unsigned(tx)
+                 <<std::dec<<" adc="<<r[1]<<" dac="<<t[1]<<'\n';
+        if(!plan.bypass || rx!=0x5c || tx!=0x58 || !near_hz(r[1],plan.rx[1],6) ||
+           !near_hz(t[1],plan.tx[1],4) || !near_hz(r[5],plan.rx[5]) || !near_hz(t[5],plan.tx[5]))
+            throw std::runtime_error("unsupported 1R1T half-band profile");
+        // Keep the converter clocks, FIR bypass and analog bandwidth.
+        // RX /8 -> /4, TX x4 -> x2. The preceding 2R2T PN run used the
+        // same 245.76 MHz interface, so reuse its measured tap pair.
+        const uint8_t fast_rx=rx & ~RHB2_EN;
+        const uint8_t fast_tx=tx & ~THB2_EN;
+        stage="1R1T 2x switch";
+        if((spi(REG_STATE)&ENSM_STATE(~0))!=ENSM_STATE_FDD)
+            throw std::runtime_error("expected FDD before 2x probe");
+        ad9361_ensm_force_state(phy,ENSM_STATE_ALERT);
+        if((spi(REG_STATE)&ENSM_STATE(~0))!=ENSM_STATE_ALERT)
+            throw std::runtime_error("failed to enter ALERT before 2x switch");
+        check(ad9361_spi_write(phy->spi,REG_RX_CLOCK_DATA_DELAY,rx_delay),"RX taps");
+        check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,tx_delay),"TX taps");
+        check(ad9361_spi_write(phy->spi,REG_TX_ENABLE_FILTER_CTRL,fast_tx),"TX HB2 bypass");
+        check(ad9361_spi_write(phy->spi,REG_RX_ENABLE_FILTER_CTRL,fast_rx),"RX HB2 bypass");
+        ad9361_ensm_restore_prev_state(phy);
+        const auto verify=[&] {
+            if(spi(REG_RX_ENABLE_FILTER_CTRL)!=fast_rx || spi(REG_TX_ENABLE_FILTER_CTRL)!=fast_tx ||
+               spi(REG_RX_CLOCK_DATA_DELAY)!=rx_delay || spi(REG_TX_CLOCK_DATA_DELAY)!=tx_delay)
+                throw std::runtime_error("1R1T 2x filter or delay readback mismatch");
+            verify_link_clock(hz);
+            if((spi(REG_STATE)&ENSM_STATE(~0))!=ENSM_STATE_FDD)
+                throw std::runtime_error("2x probe did not return to FDD");
+            std::cout<<"U230_R1_FAST rx=0x"<<std::hex<<unsigned(fast_rx)
+                     <<" tx=0x"<<unsigned(fast_tx)<<" rx_delay=0x"<<unsigned(rx_delay)
+                     <<" tx_delay=0x"<<unsigned(tx_delay)<<std::dec<<'\n';
+            check_ready(true);
+        };
+        verify();
+        report.rx_delay=rx_delay;
+        report.tx_delay=tx_delay;
+        report.sample_rate_hz=report.tx_sample_rate_hz=hz;
+        stage="R1 high-rate RX PN";
+        observe(false,check_ms ? check_ms : report.observation_ms);
+        stage="R1 high-rate TX PN";
+        observe(true,check_ms ? check_ms : report.observation_ms);
+        stage="R1 high-rate final check";
+        verify();
+    }
     void observe(bool tx,uint32_t milliseconds) {
+        const unsigned lanes=adc_init.num_channels;
+        const char* label=lanes==2 ? " I0/Q0=" : " I0/Q0/I1/Q1=";
         const auto saved_loop=phy->bist_loopback_mode;
         const auto saved_prbs=phy->bist_prbs_mode;
         const auto saved_bist=phy->bist_config;
         std::array<uint32_t,4> ctrl{},pn{},dsel{},corr{};
         // Finish saving before changing the test configuration.
-        for(unsigned c=0;c<4;++c) {
+        for(unsigned c=0;c<lanes;++c) {
             ctrl[c]=read(rx_base+0x400+c*0x40);pn[c]=read(rx_base+0x418+c*0x40);
             dsel[c]=read(tx_base+0x418+c*0x40);corr[c]=read(tx_base+0x414+c*0x40);
         }
@@ -128,7 +253,7 @@ public:
             check(ad9361_bist_prbs(phy,saved_prbs),"restore PRBS");
             check(ad9361_spi_write(phy->spi,REG_BIST_CONFIG,saved_bist),"restore BIST config");
             phy->bist_config=saved_bist;
-            for(unsigned c=0;c<4;++c) {
+            for(unsigned c=0;c<lanes;++c) {
                 write(rx_base+0x400+c*0x40,ctrl[c]);write(rx_base+0x418+c*0x40,pn[c]);
                 write(tx_base+0x418+c*0x40,dsel[c]);write(tx_base+0x414+c*0x40,corr[c]);
             }
@@ -138,7 +263,7 @@ public:
         try {
             check(ad9361_bist_prbs(phy,tx?BIST_DISABLE:BIST_INJ_RX),"set PRBS");
             check(ad9361_bist_loopback(phy,tx?1:0),"set loopback");
-            for(unsigned c=0;c<4;++c) {
+            for(unsigned c=0;c<lanes;++c) {
                 write(rx_base+0x400+c*0x40,AXI_ADC_FORMAT_SIGNEXT|AXI_ADC_FORMAT_ENABLE|AXI_ADC_ENABLE|AXI_ADC_IQCOR_ENB);
                 check(axi_adc_set_pnsel(phy->rx_adc,c,tx?AXI_ADC_PN_CUSTOM:AXI_ADC_PN9),"set PN monitor");
                 if(tx) {write(tx_base+0x418+c*0x40,9);write(tx_base+0x414+c*0x40,0);}
@@ -150,7 +275,7 @@ public:
             // other values use its AD9361 BIST checker (PN23A is not a third source).
             // This rejects a disabled or stuck-at-zero PN status path.
             auto& negative=tx?report.tx_pn_negative_status:report.rx_pn_negative_status;
-            for(unsigned c=0;c<4;++c) {
+            for(unsigned c=0;c<lanes;++c) {
                 check(axi_adc_set_pnsel(phy->rx_adc,c,tx?AXI_ADC_PN9:AXI_ADC_PN_CUSTOM),"negative PN select");
                 write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -159,21 +284,21 @@ public:
                     throw std::runtime_error("PN checker did not detect mismatched sequence on component "+std::to_string(c));
                 check(axi_adc_set_pnsel(phy->rx_adc,c,tx?AXI_ADC_PN_CUSTOM:AXI_ADC_PN9),"restore correct PN select");
             }
-            std::cout<<(tx?"TX":"RX")<<"_PN_NEGATIVE I0/Q0/I1/Q1=";
-            for(auto v:negative) std::cout<<" 0x"<<std::hex<<v;
+            std::cout<<(tx?"TX":"RX")<<"_PN_NEGATIVE"<<label;
+            for(unsigned c=0;c<lanes;++c) std::cout<<" 0x"<<std::hex<<negative[c];
             std::cout<<std::dec<<'\n';
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            for(unsigned c=0;c<4;++c) write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
+            for(unsigned c=0;c<lanes;++c) write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
             auto& result=tx?report.tx_pn_status:report.rx_pn_status; result.fill(0);
             uint32_t elapsed=0;
             while(elapsed<milliseconds) {
                 const uint32_t interval=std::min(100u,milliseconds-elapsed);
                 std::this_thread::sleep_for(std::chrono::milliseconds(interval));elapsed+=interval;
                 if(!(read(rx_base+0x5c)&1)) throw std::runtime_error("RX link lost ready during PN observation");
-                for(unsigned c=0;c<4;++c) result[c]|=read(rx_base+0x404+c*0x40);
+                for(unsigned c=0;c<lanes;++c) result[c]|=read(rx_base+0x404+c*0x40);
             }
-            std::cout<<(tx?"TX":"RX")<<"_PN ms="<<milliseconds<<" I0/Q0/I1/Q1=";
-            for(auto v:result) std::cout<<" 0x"<<std::hex<<v;
+            std::cout<<(tx?"TX":"RX")<<"_PN ms="<<milliseconds<<label;
+            for(unsigned c=0;c<lanes;++c) std::cout<<" 0x"<<std::hex<<result[c];
             std::cout<<std::dec<<'\n';
             bool pn_fault=false;
             for(auto v:result) pn_fault |= (v&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS))!=0;
@@ -190,7 +315,7 @@ public:
                 std::cerr<<" tx_clocks=";
                 for(auto v:tx_clocks) std::cerr<<v<<',';
                 std::cerr<<'\n';
-                for(unsigned c=0;c<4;++c)
+                for(unsigned c=0;c<lanes;++c)
                     std::cerr<<"U230_PN_LANE index="<<c<<" status=0x"<<std::hex<<result[c]
                              <<" adc_ctrl=0x"<<read(rx_base+0x400+c*0x40)
                              <<" adc_pn=0x"<<read(rx_base+0x418+c*0x40)
@@ -216,9 +341,9 @@ public:
                         for(unsigned data=0;data<16;++data) {
                             if(data) check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,
                                        FB_CLK_DELAY(clock)|TX_DATA_DELAY(data)),"diagnostic TX delay");
-                            for(unsigned c=0;c<4;++c) write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
+                            for(unsigned c=0;c<lanes;++c) write(rx_base+0x404+c*0x40,AXI_ADC_PN_ERR|AXI_ADC_PN_OOS);
                             std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                            for(unsigned c=0;c<4;++c)
+                            for(unsigned c=0;c<lanes;++c)
                                 if(!(read(rx_base+0x404+c*0x40)&(AXI_ADC_PN_ERR|AXI_ADC_PN_OOS)))
                                     pass[clock][c]|=uint16_t(1u<<data);
                         }
@@ -230,7 +355,7 @@ public:
                 restore_delay();
                 for(unsigned clock=0;clock<16;++clock) {
                     std::cerr<<"U230_TX_DELAY_SWEEP clock="<<clock;
-                    for(unsigned c=0;c<4;++c) std::cerr<<" lane"<<c<<"=0x"<<std::hex<<pass[clock][c]<<std::dec;
+                    for(unsigned c=0;c<lanes;++c) std::cerr<<" lane"<<c<<"=0x"<<std::hex<<pass[clock][c]<<std::dec;
                     std::cerr<<'\n';
                 }
             }
@@ -249,9 +374,17 @@ public:
         // Call even after a prior configure failure, while phy still exists.
         if(!phy) throw std::runtime_error("initialize AD9361 before muting RF TX");
         check(ad9361_set_tx_attenuation(phy,TX1,89750),"mute TX1");
-        check(ad9361_set_tx_attenuation(phy,TX2,89750),"mute TX2");
+        if (!r1_rx()) check(ad9361_set_tx_attenuation(phy,TX2,89750),"mute TX2");
         check(axi_dac_set_datasel(phy->tx_dac,-1,AXI_DAC_DATA_SEL_ZERO),"mute DAC source");
-        for(unsigned c=0;c<2;++c) {
+        if (r1_rx()) {
+            // no-OS only owns I0/Q0 in R1. Quiesce the unused lanes too.
+            for (unsigned c=0;c<4;++c) write(tx_base+0x418+c*0x40,AXI_DAC_DATA_SEL_ZERO);
+            write(tx_base+0x44,1);
+            check(ad9361_bist_loopback(phy,0),"disable R1 digital loopback");
+            r1_dma=false;
+            r1_loop=false;
+        }
+        for(unsigned c=0;c<(r1_rx()?1u:2u);++c) {
             uint32_t attenuation=0;
             check(ad9361_get_tx_attenuation(phy,c,&attenuation),"mute attenuation readback");
             if(attenuation!=89750) throw std::runtime_error("mute attenuation readback mismatch");
@@ -259,6 +392,40 @@ public:
         for(unsigned c=0;c<4;++c)
             if(read(tx_base+0x418+c*0x40)!=AXI_DAC_DATA_SEL_ZERO)
                 throw std::runtime_error("mute DAC source readback mismatch");
+    }
+    void enable_r1_tx(api::U230R1Route route) {
+        if (!ready || !phy || !r1_rx() || r1_dma)
+            throw api::U230StateError("R1 route selection requires a muted, calibrated device");
+        const bool loop = route==api::U230R1Route::DigitalLoopback;
+        if (!loop && route!=api::U230R1Route::Radio)
+            throw std::invalid_argument("invalid R1 TX route");
+        scoped_ad9361_context scope(&context);
+        context.clear_error();
+        try {
+            check_ready(true);
+            if (spi(REG_BIST_CONFIG)!=0) throw std::runtime_error("R1 BIST still enabled");
+            if (loop) check(ad9361_bist_loopback(phy,1),"enable R1 TX to RX loopback");
+            if ((spi(REG_OBSERVE_CONFIG)&0x81)!=(loop ? DATA_PORT_LOOP_TEST_ENABLE : 0))
+                throw std::runtime_error("R1 loopback readback mismatch");
+            // Change only I0/Q0; keep the unused DAC lanes at zero.
+            for(unsigned c=0;c<2;++c) {
+                write(tx_base+0x414+c*0x40,0);
+                write(tx_base+0x418+c*0x40,AXI_DAC_DATA_SEL_DMA);
+            }
+            write(tx_base+0x44,1);
+            r1_dma=true;
+            r1_loop=loop;
+            check_ready(true);
+            if (read_rf_configuration().tx_attenuation_mdB[0]!=89750)
+                throw std::runtime_error("R1 route must start at maximum attenuation");
+        } catch (...) {
+            context.clear_error();
+            try { mute_tx(); } catch(const std::exception& e) {
+                std::cerr<<"R1_MUTE_FAILED "<<e.what()<<'\n';
+            }
+            ready=false;
+            throw;
+        }
     }
     void mute_rf_tx() {
         scoped_ad9361_context scope(&context);
@@ -275,6 +442,7 @@ public:
             if(o.tx_attenuation_mdB[c]>89750 || o.tx_attenuation_mdB[c]%250)
                 throw std::invalid_argument("TX attenuation must be 0..89750 mdB, 250 mdB steps");
         }
+        if (r1_rx()) throw std::invalid_argument("R1 RX does not support duplex RF configuration");
         if(!ready || !phy) throw std::runtime_error("initialize AD9361 before configuring RF stream");
         scoped_ad9361_context scope(&context);
         context.clear_error();
@@ -327,8 +495,9 @@ public:
     }
     int32_t set_rx_gain(size_t channel, int32_t gain_db) {
         if (!ready || !phy) throw std::runtime_error("initialize AD9361 before RX gain control");
-        if (!phy->pdata->rx2tx2 || phy->pdata->split_gt)
-            throw std::runtime_error("U230 online RX gain requires the full 2R2T gain table");
+        if (r1_rx() && channel != 0) throw std::invalid_argument("R1 RX only supports channel 0");
+        if ((!phy->pdata->rx2tx2 && !r1_rx()) || phy->pdata->split_gt)
+            throw std::runtime_error("U230 online RX gain requires the full gain table");
         scoped_ad9361_context scope(&context);
         context.clear_error();
         uint64_t lo = 0;
@@ -349,9 +518,11 @@ public:
     }
 
     uint32_t set_tx_attenuation(size_t channel, uint32_t attenuation_mdB) {
+        if (r1_rx() && (channel!=0 || !r1_dma || r1_loop))
+            throw std::invalid_argument("R1 TX gain requires TX1 with explicit RF route");
         if (!ready || !phy) throw std::runtime_error("initialize AD9361 before TX attenuation control");
-        if (!phy->pdata->rx2tx2 || phy->pdata->update_tx_gain_via_alert)
-            throw std::runtime_error("U230 online TX attenuation requires immediate 2R2T updates");
+        if ((!phy->pdata->rx2tx2 && !r1_rx()) || phy->pdata->update_tx_gain_via_alert)
+            throw std::runtime_error("U230 online TX attenuation requires immediate updates");
         if (attenuation_mdB > 89750 || attenuation_mdB % 250)
             throw std::invalid_argument("U230 attenuation requires 0..89750 mdB in 250 mdB steps");
         scoped_ad9361_context scope(&context);
@@ -373,6 +544,16 @@ public:
         check(ad9361_get_rx_sampling_freq(phy,&value.sample_rate_hz),"RX rate readback");
         check(ad9361_get_tx_sampling_freq(phy,&tx_rate),"TX rate readback");
         if(value.sample_rate_hz!=tx_rate) throw std::runtime_error("RX/TX shared sample rate mismatch");
+        if (r1_rx()) {
+            // no-OS can retain the pre-bypass parent rates. Verify the
+            // actual filter settings before interpreting either readback.
+            const auto plan = u230::r1_clock_plan(report.sample_rate_hz);
+            if (spi(REG_RX_ENABLE_FILTER_CTRL)!=plan.rx_filter ||
+                spi(REG_TX_ENABLE_FILTER_CTRL)!=plan.tx_filter ||
+                (!near_hz(value.sample_rate_hz,plan.rx[5]) && !near_hz(value.sample_rate_hz,report.sample_rate_hz)))
+                throw std::runtime_error("U230 R1 clock profile changed");
+            value.sample_rate_hz=report.sample_rate_hz;
+        }
         check(ad9361_get_rx_lo_freq(phy,&value.rx_lo_hz),"RX LO readback");
         check(ad9361_get_tx_lo_freq(phy,&value.tx_lo_hz),"TX LO readback");
         check(ad9361_get_rx_rf_bandwidth(phy,&value.rx_bandwidth_hz),"RX bandwidth readback");
@@ -384,18 +565,27 @@ public:
             throw std::runtime_error("RF DAC source is neither zero nor DMA");
         value.tx_enabled=source==AXI_DAC_DATA_SEL_DMA;
         for(unsigned c=0;c<4;++c)
-            if(read(tx_base+0x418+c*0x40)!=source)
+            if(read(tx_base+0x418+c*0x40)!=(r1_rx() && c>=2 ? AXI_DAC_DATA_SEL_ZERO : source))
                 throw std::runtime_error("RF DAC lane source mismatch");
-        for(unsigned c=0;c<2;++c) {
+        for(unsigned c=0;c<(r1_rx()?1u:2u);++c) {
             check(ad9361_get_rx_rf_gain(phy,c,&value.rx_gain_db[c]),"RX gain readback");
             check(ad9361_get_tx_attenuation(phy,c,&value.tx_attenuation_mdB[c]),"TX attenuation readback");
         }
+        if (r1_rx() && (value.tx_enabled!=r1_dma ||
+                        bool(spi(REG_OBSERVE_CONFIG)&DATA_PORT_LOOP_TEST_ENABLE)!=r1_loop ||
+                        ((!r1_dma || r1_loop) && value.tx_attenuation_mdB[0]!=89750)))
+            throw std::runtime_error("R1 TX route or mute lost");
         return value;
     }
-    api::U230RfConfiguration tune_rf(const api::U230RfConfiguration& requested) {
+    api::U230RfConfiguration tune_rf(const api::U230RfConfiguration& requested, bool settled = false) {
         api::U230Ad9361Options validation;
         validation.sample_rate_hz = requested.sample_rate_hz == min_sample_rate - 1 ?
             min_sample_rate : requested.sample_rate_hz;
+        if (r1_rx()) {
+            if (requested.tx_enabled != r1_dma)
+                throw std::invalid_argument("R1 requires an unchanged DAC route");
+            validation.sample_rate_hz = u230::r1_clock_plan(requested.sample_rate_hz).rx[5];
+        }
         validation.rx_lo_hz = requested.rx_lo_hz;
         validation.tx_lo_hz = requested.tx_lo_hz;
         validation.bandwidth_hz = requested.rx_bandwidth_hz;
@@ -417,20 +607,37 @@ public:
         const auto tx_lo = requested.tx_lo_hz == before.tx_lo_hz ? before.tx_lo_hz :
             expected_lo_readback(requested.tx_lo_hz, phy->clks[TX_REFCLK]);
         const auto rx_gain_band = [](uint64_t hz) { return hz <= 1300000000ULL ? 0 : hz <= 4000000000ULL ? 1 : 2; };
+        const bool new_gain_band = rx_gain_band(rx_lo) != rx_gain_band(before.rx_lo_hz);
         const auto calibrated_tx_lo = phy->last_tx_quad_cal_freq;
         const auto tx_delta = tx_lo > calibrated_tx_lo ? tx_lo - calibrated_tx_lo : calibrated_tx_lo - tx_lo;
-        if (!sample_rate_matches(validation.sample_rate_hz, before.sample_rate_hz) ||
+        if (r1_rx() && (((!r1_dma || r1_loop) && tx_lo != before.tx_lo_hz) || requested.rx_bandwidth_hz != before.rx_bandwidth_hz ||
+                        requested.tx_bandwidth_hz != before.tx_bandwidth_hz))
+            throw std::invalid_argument("R1 bandwidth is fixed and TX tuning requires the RF route");
+        if (r1_rx() && requested.sample_rate_hz != before.sample_rate_hz && settled) {
+            if (rx_lo != before.rx_lo_hz || tx_lo != before.tx_lo_hz)
+                throw std::invalid_argument("set the R1 rate and tune the LO separately");
+            return switch_r1_rate(requested);
+        }
+        if (!sample_rate_matches(r1_rx() ? requested.sample_rate_hz : validation.sample_rate_hz, before.sample_rate_hz) ||
             requested.rx_bandwidth_hz != before.rx_bandwidth_hz ||
             requested.tx_bandwidth_hz != before.tx_bandwidth_hz ||
-            rx_gain_band(rx_lo) != rx_gain_band(before.rx_lo_hz) ||
-            (tx_lo != before.tx_lo_hz && phy->auto_cal_en && tx_delta > phy->cal_threshold_freq))
+            (new_gain_band && !settled) ||
+            (!settled && tx_lo != before.tx_lo_hz && phy->auto_cal_en && tx_delta > phy->cal_threshold_freq))
             throw u230_rf_reconfigure_required("U230 clock or RF calibration requires settled streamers");
 
         if (rx_lo != before.rx_lo_hz)
             check(ad9361_set_rx_lo_freq(phy, requested.rx_lo_hz), "online RX LO");
         if (tx_lo != before.tx_lo_hz)
             check(ad9361_set_tx_lo_freq(phy, requested.tx_lo_hz), "online TX LO");
-        check_ready();
+        // R1 cannot use the duplex reinitialization path: it would undo the
+        // HB2 bypass. A table change is performed only after RX has settled.
+        if (r1_rx() && new_gain_band) {
+            const auto& table = phy->gt_info[ad9361_gt(phy)];
+            const int32_t minimum = table.abs_gain_tbl[0];
+            const int32_t maximum = table.abs_gain_tbl[table.max_index - 1];
+            set_rx_gain(0, std::clamp(before.rx_gain_db[0], minimum, maximum));
+        }
+        check_ready(r1_rx());
         const auto actual = read_rf_configuration();
         if (actual.rx_lo_hz != rx_lo || actual.tx_lo_hz != tx_lo ||
             actual.rx_bandwidth_hz != requested.rx_bandwidth_hz ||
@@ -439,7 +646,77 @@ public:
             throw std::runtime_error("online U230 tuning readback mismatch");
         return actual;
     }
+    api::U230RfConfiguration switch_r1_rate(const api::U230RfConfiguration& requested) {
+        const auto hz = requested.sample_rate_hz;
+        auto plan = u230::r1_clock_plan(hz);
+        const bool loop = r1_loop;
+        try {
+            mute_tx();
+            // Only a previous HB2 bypass changed registers behind no-OS.
+            // Native clocks can have other dividers: preserve their state
+            // until no-OS changes the complete chain.
+            ad9361_ensm_force_state(phy,ENSM_STATE_ALERT);
+            if ((spi(REG_STATE)&ENSM_STATE(~0))!=ENSM_STATE_ALERT)
+                throw std::runtime_error("R1 failed to enter ALERT for rate change");
+            if (report.sample_rate_hz > u230::native_max_hz) {
+                check(ad9361_spi_write(phy->spi,REG_TX_ENABLE_FILTER_CTRL,0x58),"restore TX HB2");
+                check(ad9361_spi_write(phy->spi,REG_RX_ENABLE_FILTER_CTRL,0x5c),"restore RX HB2");
+            }
+            check(ad9361_spi_write(phy->spi,REG_RX_CLOCK_DATA_DELAY,native_rx_delay),"native RX taps");
+            check(ad9361_spi_write(phy->spi,REG_TX_CLOCK_DATA_DELAY,native_tx_delay),"native TX taps");
+            ad9361_ensm_restore_prev_state(phy);
+
+            check(ad9361_set_trx_path_clks(phy,plan.rx.data(),plan.tx.data()),"R1 base clocks and bandwidth");
+            std::array<uint32_t,6> rx{},tx{};
+            check(ad9361_get_trx_clock_chain(phy,rx.data(),tx.data()),"read R1 clocks");
+            for (unsigned k=0;k<6;++k) {
+                // 40 MHz reference, BBPLL modulus 2088960: half an LSB
+                // is <10 Hz at the PLL and <2 Hz at the sample clock.
+                const unsigned limit = k==0 ? 10 : k==1 ? 6 : k==2 ? 4 : 2;
+                if (!near_hz(rx[k],plan.rx[k],limit) || !near_hz(tx[k],plan.tx[k],limit))
+                    throw std::runtime_error("R1 clock chain mismatch at index "+std::to_string(k)+
+                        " RX="+std::to_string(rx[k])+" TX="+std::to_string(tx[k]));
+            }
+            if (plan.bypass) {
+                probe_double_rate(fast_rx_delay,fast_tx_delay,hz,100);
+            } else {
+                report.sample_rate_hz=report.tx_sample_rate_hz=hz;
+                report.rx_delay=native_rx_delay;
+                report.tx_delay=native_tx_delay;
+                if (spi(REG_RX_CLOCK_DATA_DELAY)!=native_rx_delay ||
+                    spi(REG_TX_CLOCK_DATA_DELAY)!=native_tx_delay)
+                    throw std::runtime_error("R1 native delay mismatch");
+                verify_link_clock(hz);
+                observe(false,100);
+                observe(true,100);
+            }
+            report.observation_ms=100;
+            check_ready(true);
+            set_rx_gain(0,requested.rx_gain_db[0]);
+            const auto muted = read_rf_configuration();
+            if (muted.sample_rate_hz!=hz || muted.rx_lo_hz!=requested.rx_lo_hz ||
+                muted.tx_lo_hz!=requested.tx_lo_hz || muted.rx_bandwidth_hz!=requested.rx_bandwidth_hz ||
+                muted.tx_bandwidth_hz!=requested.tx_bandwidth_hz || muted.rx_gain_db!=requested.rx_gain_db ||
+                muted.rx_port!=requested.rx_port || muted.tx_port!=requested.tx_port || muted.tx_enabled)
+                throw std::runtime_error("R1 retune changed RF settings");
+            if (!requested.tx_enabled) return muted;
+            enable_r1_tx(loop ? api::U230R1Route::DigitalLoopback : api::U230R1Route::Radio);
+            if (!loop) set_tx_attenuation(0,requested.tx_attenuation_mdB[0]);
+            return read_rf_configuration();
+        } catch (const std::exception& e) {
+            context.clear_error();
+            try { mute_tx(); } catch(const std::exception& err) { std::cerr<<"R1_MUTE_FAILED "<<err.what()<<'\n'; }
+            ready=false;
+            throw std::runtime_error(std::string("R1 rate switch failed: ")+e.what());
+        }
+    }
     api::U230RfConfiguration configure_rf(const api::U230RfConfiguration& value) {
+        if (r1_rx()) {
+            try { return tune_rf(value, true); }
+            catch (const std::invalid_argument&) { throw; }
+            catch (const api::U230StateError&) { throw; }
+            catch (...) { ready=false; throw; }
+        }
         api::U230Ad9361Options validation;
         const auto requested_rate = value.sample_rate_hz == min_sample_rate - 1 ?
             min_sample_rate : value.sample_rate_hz;
@@ -536,15 +813,24 @@ public:
             ready=false;std::rethrow_exception(error);
         }
     }
-    api::U230Ad9361Report initialize(const api::U230Ad9361Options& o) {
+    api::U230Ad9361Report initialize(const api::U230Ad9361Options& o,bool single=false,bool double_rate=false) {
         validate(o); // Validation has no register side effects.
         scoped_ad9361_context scope(&context);
+        const auto reference=report;
         context.clear_error();cleanup();report={};
         try {
             stage="board preflight";board_preflight();
             stage="no-OS initialization";
             auto param=u230_ad9361_default_init_param_template;
-            param.two_rx_two_tx_mode_enable=1;param.lvds_mode_enable=1;
+            param.two_rx_two_tx_mode_enable=single?0:1;
+            param.lvds_mode_enable=1;
+            adc_init.num_channels=single?2:4;
+            dac_init.num_channels=adc_init.num_channels;
+            if(single) {
+                param.one_rx_one_tx_mode_use_rx_num=1;
+                param.one_rx_one_tx_mode_use_tx_num=1;
+                param.two_t_two_r_timing_enable=0;
+            }
             param.single_data_rate_enable=0;param.single_port_mode_enable=0;param.half_duplex_mode_enable=0;
             param.reference_clk_rate=o.reference_clk_hz;param.aux_adc_rate=o.reference_clk_hz;
             param.rx_synthesizer_frequency_hz=o.rx_lo_hz;param.tx_synthesizer_frequency_hz=o.tx_lo_hz;
@@ -561,6 +847,11 @@ public:
             for(auto& c:channels) c.sel=AXI_DAC_DATA_SEL_ZERO;
             check(axi_dac_init(&phy->tx_dac,&dac_init),"AXI DAC init");
             check(axi_dac_set_datasel(phy->tx_dac,-1,AXI_DAC_DATA_SEL_ZERO),"DAC zero source");
+            // Generic DAC initialization writes RATE=3 after ADI post_setup.
+            if(single) {
+                write(tx_base+0x4c,1);
+                write(tx_base+0x44,1);
+            }
             check(ad9361_set_rx_sampling_freq(phy,o.sample_rate_hz),"sampling frequency");
             check(ad9361_set_rx_rf_bandwidth(phy,o.bandwidth_hz),"RX bandwidth");
             check(ad9361_set_tx_rf_bandwidth(phy,o.bandwidth_hz),"TX bandwidth");
@@ -573,8 +864,8 @@ public:
             check(ad9361_set_trx_clock_chain(phy,rx.data(),tx.data()),"restore clock chain");
             check(tune_ret,"RX/TX digital tune");
             check(ad9361_set_tx_attenuation(phy,TX1,89750),"TX1 attenuation");
-            check(ad9361_set_tx_attenuation(phy,TX2,89750),"TX2 attenuation");
-            check_ready();report.rx_delay=spi(REG_RX_CLOCK_DATA_DELAY);report.tx_delay=spi(REG_TX_CLOCK_DATA_DELAY);
+            if(!single) check(ad9361_set_tx_attenuation(phy,TX2,89750),"TX2 attenuation");
+            check_ready(single);report.rx_delay=spi(REG_RX_CLOCK_DATA_DELAY);report.tx_delay=spi(REG_TX_CLOCK_DATA_DELAY);
             check(ad9361_get_rx_sampling_freq(phy,&report.sample_rate_hz),"read RX rate");
             check(ad9361_get_tx_sampling_freq(phy,&report.tx_sample_rate_hz),"read TX rate");
             if(!sample_rate_matches(o.sample_rate_hz,report.sample_rate_hz) ||
@@ -582,8 +873,17 @@ public:
                 throw std::runtime_error("actual RX/TX rate differs from requested rate");
             stage="RX PN observation";observe(false,o.pn_observation_ms);
             stage="TX loopback PN observation";observe(true,o.pn_observation_ms);
-            stage="final readiness";check_ready();
-            report.observation_ms=o.pn_observation_ms;ready=true;stage="complete";return report;
+            stage="final readiness";check_ready(single);
+            report.observation_ms=o.pn_observation_ms;
+            if(single) verify_link_clock(report.sample_rate_hz);
+            if(single) {
+                native_rx_delay=report.rx_delay; native_tx_delay=report.tx_delay;
+                fast_rx_delay=reference.rx_delay; fast_tx_delay=reference.tx_delay;
+            }
+            if(double_rate) probe_double_rate(fast_rx_delay,fast_tx_delay);
+            ready=!single;
+            stage="complete";
+            return report;
         } catch(const std::exception& e) {
             const std::string message=std::string("U230 AD9361 [")+stage+"]: "+e.what();
             cleanup();throw std::runtime_error(message);
@@ -593,6 +893,45 @@ public:
 u230_ad9361_controller::u230_ad9361_controller(u230_register_io io):impl(std::make_unique<Impl>(std::move(io))) {}
 u230_ad9361_controller::~u230_ad9361_controller()=default;
 api::U230Ad9361Report u230_ad9361_controller::initialize(const api::U230Ad9361Options& o){return impl->initialize(o);}
+api::U230Ad9361Report u230_ad9361_controller::probe_1r1t(const api::U230Ad9361Options& o, bool double_rate) {
+    if (o.sample_rate_hz!=61440000)
+        throw std::invalid_argument("1R1T PN diagnostic requires a 61.44 MS/s base clock");
+    if(!impl->ready || impl->report.sample_rate_hz!=61440000)
+        throw std::invalid_argument("probe needs 2R2T reference at 61.44 MS/s");
+    scoped_ad9361_context scope(&impl->context);
+    impl->link_reference=impl->measure_link("reference");
+    constexpr uint32_t nominal=uint64_t(245760000)*65536/125000000;
+    if(impl->link_reference<nominal-nominal/200 || impl->link_reference>nominal+nominal/200)
+        throw std::runtime_error("invalid 2R2T reference clock");
+    return impl->initialize(o,true,double_rate);
+}
+void u230_ad9361_controller::prepare_r1_rx_probe() {
+    if (!impl->phy || impl->ready || impl->adc_init.num_channels != 2 ||
+        !u230::valid_r1_rate(impl->report.sample_rate_hz))
+        throw std::invalid_argument("R1 RX needs a completed PN probe");
+    scoped_ad9361_context scope(&impl->context);
+    impl->check(ad9361_bist_prbs(impl->phy,BIST_DISABLE),"disable R1 PRBS");
+    impl->check(ad9361_bist_loopback(impl->phy,0),"disable R1 loopback");
+    configure_u230_rf_data_path(impl->registers,false);
+    impl->check_ready(true);
+    impl->verify_link_clock(impl->report.sample_rate_hz);
+}
+api::U230Ad9361Report u230_ad9361_controller::start_r1_rx(const api::U230Ad9361Options& base, uint32_t hz) {
+    (void)u230::r1_clock_plan(hz);
+    const auto result=probe_1r1t(base,hz==u230::r1_max_hz);
+    prepare_r1_rx_probe();
+    scoped_ad9361_context scope(&impl->context);
+    impl->check(ad9361_set_rx_gain_control_mode(impl->phy,0,RF_GAIN_MGC),"R1 manual gain mode");
+    impl->check(ad9361_set_rx_rf_gain(impl->phy,0,20),"R1 initial gain");
+    impl->ready=true;
+    if (hz!=result.sample_rate_hz) {
+        auto config=impl->read_rf_configuration();
+        config.sample_rate_hz=hz;
+        impl->switch_r1_rate(config);
+    }
+    return impl->report;
+}
+bool u230_ad9361_controller::is_r1() const { return impl->ready && impl->r1_rx(); }
 api::U230RfStreamReport u230_ad9361_controller::configure_rf_stream(const api::U230RfStreamOptions& o){return impl->configure_rf_stream(o);}
 api::U230RfConfiguration u230_ad9361_controller::read_rf_configuration(){
     if(!impl->ready) throw std::runtime_error("initialize AD9361 before RF control");
@@ -626,6 +965,7 @@ std::array<uint16_t, 3> u230_ad9361_controller::tx_attenuation_registers(size_t 
 uint32_t u230_ad9361_controller::set_tx_attenuation(size_t channel, uint32_t attenuation_mdB) {
     return impl->set_tx_attenuation(channel, attenuation_mdB);
 }
+void u230_ad9361_controller::enable_r1_tx(api::U230R1Route route){impl->enable_r1_tx(route);}
 void u230_ad9361_controller::mute_rf_tx(){impl->mute_rf_tx();}
 bool u230_ad9361_controller::initialized() const {return impl->ready;}
 }}

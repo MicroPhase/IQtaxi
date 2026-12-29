@@ -218,6 +218,9 @@ struct TxSubmitIntervals {
         int64_t end_us, pre_fill_us, fill_us, pre_submit_us, submit_us;
     };
     Sample worst{};
+    Sample worst_running{};
+    int64_t running_max_us = 0;
+    TxBatchTiming running_batch{};
     TxBatchTiming worst_batch{};
     Latency gap;
     int64_t previous_us = 0;
@@ -238,6 +241,15 @@ struct TxSubmitIntervals {
     ~TxSubmitIntervals()
     {
         if (!gap.n) return;
+        if (running_max_us) {
+            const auto& r = worst_running;
+            std::fprintf(stderr, "U230_TX_RUN_MAX_GAP tick=%llu end_us=%lld gap_us=%lld "
+                         "pre_fill_us=%lld fill_us=%lld pre_submit_us=%lld submit_us=%lld "
+                         "max_lock_us=%lld wait_ready_us=%lld\n",
+                         (unsigned long long)r.tick, (long long)r.end_us, (long long)running_max_us,
+                         (long long)r.pre_fill_us, (long long)r.fill_us, (long long)r.pre_submit_us,
+                         (long long)r.submit_us, (long long)running_batch.lock_us, (long long)running_batch.wait_us);
+        }
         worst_batch.print(worst.tick,worst.end_us);
         gap.print("tx_submit_gap_us");
         std::fprintf(stderr, "U230_TX_MAX_GAP tick=%llu end_us=%lld pre_fill_us=%lld fill_us=%lld "
@@ -259,7 +271,8 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
         StopUnstarted stop_unstarted, const api::U230TxPayloadProducer& produce,
         bool completion_buffer = false, const api::U230TxPacketSource& source = {},
         const std::function<uint32_t()>& player_status = {}, TxHistory* history = nullptr,
-        bool monitor = false, unsigned preload_packets = 0)
+        bool monitor = false, unsigned preload_packets = 0,
+        const std::function<TxClockSample()>& refresh_launch = {})
 {
     using clock = std::chrono::steady_clock;
     struct Request { unsigned slot, bytes; };
@@ -304,7 +317,7 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
     SessionMetric depth_metric("tx_pending_slots"), wait_metric("tx_submit_to_reap_us"),
         margin_metric("tx_est_submit_margin_us"), reap_metric("tx_est_reap_margin_us");
     std::array<int64_t,16> submitted_us{}, target_us{};
-    const auto launch_us=std::chrono::duration_cast<std::chrono::microseconds>(launch.time_since_epoch()).count();
+    auto launch_us=std::chrono::duration_cast<std::chrono::microseconds>(launch.time_since_epoch()).count();
     const auto next_progress_deadline=[&] {
         const auto now=clock::now();
         return (completion_buffer ? std::max(now,launch) : now)+std::chrono::seconds(5);
@@ -339,7 +352,17 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
                 if (accepted*step < startup_samples) {
                     startup_ready.observe(delay);
                 } else {
-                    if (running_ready.n) running_gap.observe(submitted_us[slot]-intervals.previous_us);
+                    if (running_ready.n) {
+                        const auto dt = submitted_us[slot] - intervals.previous_us;
+                        running_gap.observe(dt);
+                        if (dt > intervals.running_max_us) {
+                            intervals.running_max_us = dt;
+                            intervals.worst_running = {first_tick + accepted*step, submitted_us[slot],
+                                begin_us-intervals.previous_us, filled_us-begin_us,
+                                submit_us-filled_us, submitted_us[slot]-submit_us};
+                            intervals.running_batch = batch;
+                        }
+                    }
                     running_ready.observe(delay);
                 }
                 dma_packets.observe(batch.packets);
@@ -421,6 +444,7 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
                 complete(std::chrono::milliseconds(1));
             } else {
                 const auto begin=clock::now();
+                const auto idle_before = live && live->idle_us ? *live->idle_us : 0;
                 unsigned count=accepted ? options.packets_per_dma : std::min(32u,options.packets_per_dma);
                 // Keep the same startup and first post-launch request as TX3.
                 // Only widen subsequent transfers; never increase preload credit.
@@ -449,7 +473,7 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
                     // Preserve the first preload. Later, do not hold complete
                     // packets across a producer gap. An empty open queue is
                     // neither EOB nor permission to pad the partial payload.
-                    if (accepted && filled && live && live->submit_ready && live->empty_open)
+                    if (filled && live && live->empty_open && (live->idle_us || (accepted && live->submit_ready)))
                         break;
                     auto* packet=buffers[slot]+filled*4096;
                     const auto sample=(accepted+filled)*step;
@@ -468,13 +492,42 @@ OrderedTxResult run_tx_ordered_pump(const api::U230TxStreamOptions& options,
                     encode_iq_header(packet,true,{4096,0,uint16_t(accepted+filled),first_tick+sample});
                 }
                 const auto fill_end=clock::now();
+                // Intentional application silence must not trip the transport
+                // watchdog. Exclude only the time spent waiting for input.
+                if (live && live->idle_us)
+                    progress_deadline+=std::chrono::microseconds(*live->idle_us-idle_before);
                 report.max_fill_ns=std::max(report.max_fill_ns,uint64_t(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(fill_end-begin).count()));
                 if (source && !filled) break;
                 if (accepted && !continued && (accepted+filled>preload_packets ||
                                                clock::now()>=continuation_time)) {
+                    // R1 and full-rate 2T drain 32 packets in 266 us. A long
+                    // host-clock extrapolation can exceed that budget. Refresh
+                    // once, with the first transfer reaped and no blocked H2C.
+                    bool refresh = refresh_launch && source &&
+                                   uint64_t(options.sample_rate_hz)*1020 > uint64_t(native_max_hz)*step &&
+                                   continuation_time-clock::now()>std::chrono::milliseconds(3);
                     while (source || !stop()) {
                         const auto remaining=continuation_time-clock::now();
+                        if (refresh && remaining<=std::chrono::milliseconds(3)) {
+                            refresh=false;
+                            if (remaining>std::chrono::milliseconds(1)) {
+                                const auto clock_sample=refresh_launch();
+                                const auto updated=tx_continuation_deadline(
+                                    clock_sample,first_tick,options.sample_rate_hz,step);
+                                if (metrics)
+                                    std::fprintf(stderr,"U230_TX_CONTINUATION shift_us=%lld window_us=%lld\n",
+                                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(updated-continuation_time).count(),
+                                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(clock_sample.after-clock_sample.before).count());
+                                continuation_time=updated;
+                                // Metrics use the estimated launch, not the earlier DMA release.
+                                const auto midpoint=clock_sample.before+(clock_sample.after-clock_sample.before)/2;
+                                const auto estimate=clock_sample.tick>=first_tick ? clock_sample.after :
+                                    checked_startup_deadline(midpoint,first_tick-clock_sample.tick,options.sample_rate_hz);
+                                launch_us=std::chrono::duration_cast<std::chrono::microseconds>(estimate.time_since_epoch()).count();
+                                continue;
+                            }
+                        }
                         if (remaining<=clock::duration::zero()) break;
                         if (source) check_deadline();
 #ifdef _WIN32

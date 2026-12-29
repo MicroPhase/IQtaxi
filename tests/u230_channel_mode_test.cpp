@@ -46,6 +46,18 @@ int main() {
     const auto sample = [&](uint64_t tick, unsigned us){
         return TxClockSample{tick,anchor,anchor+std::chrono::microseconds(us)};
     };
+    // A 421 us snapshot midpoint would release the second DMA 210 us
+    // late, after the first 16 packets (133 us) have already run out.
+    for (auto rate : {61440000u,122880000u}) {
+        const auto step=rate==61440000 ? 510u : 1020u;
+        const auto first=uint64_t(rate)/500;
+        const auto expected=anchor+std::chrono::milliseconds(2);
+        check(tx_continuation_deadline(sample(0,421),first,rate,step)==expected);
+        check(tx_continuation_deadline(sample(first,421),first,rate,step)==sample(first,421).after);
+        const auto bounded=tx_continuation_deadline(sample(0,1200),first,rate,step);
+        check(bounded>expected+std::chrono::microseconds(330) &&
+              bounded<expected+std::chrono::microseconds(340));
+    }
     unsigned calls=0;
     auto good=tx_launch_sample(803406,7680000,[&]{++calls;return sample(797182,120);});
     check(good.tick==797182 && calls==1);

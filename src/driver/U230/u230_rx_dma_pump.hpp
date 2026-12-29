@@ -18,12 +18,21 @@
 
 namespace sdr { namespace driver { namespace u230 {
 
-inline void validate_rx_stream_options(const api::U230RxStreamOptions& options, bool open_ended = false)
+enum class RxProfile { normal, r1_probe, r1_stream };
+inline void validate_rx_stream_options(const api::U230RxStreamOptions& options, bool open_ended = false,
+                                       RxProfile profile = RxProfile::normal)
 {
+    const bool r1_start = options.timed_start
+        ? options.start_tick != 0 && !(options.start_tick & 1)
+        : profile == RxProfile::r1_stream;
+    const bool rate_ok = profile == RxProfile::normal
+        ? options.sample_rate_hz && options.sample_rate_hz <= 61440000
+        : options.channel_mask == 1 && valid_r1_rate(options.sample_rate_hz) && r1_start &&
+          (profile != RxProfile::r1_probe || (!open_ended && options.sample_rate_hz == r1_max_hz));
     if ((options.packet_count == 0) != open_ended || !options.packets_per_dma || options.packets_per_dma > 1024 ||
         options.queue_depth < 2 || options.queue_depth > 64 ||
         !valid_channel_mask(options.channel_mask) ||
-        !options.sample_rate_hz || options.sample_rate_hz > 61440000 ||
+        !rate_ok ||
         uint64_t(options.packets_per_dma)*4096*options.queue_depth > 64*1024*1024)
         throw std::invalid_argument("invalid U230 continuous RX configuration");
 }
@@ -39,10 +48,11 @@ template<class Map, class Submit, class Reap, class Start>
 api::U230RxStreamReport run_rx_queued_pump(
     const api::U230RxStreamOptions& options, Map map, Submit submit, Reap reap,
     Start start, const api::U230RxPacketConsumer& consume,
-    const std::function<bool()>& should_stop = {}, const std::function<void()>& stop = {})
+    const std::function<bool()>& should_stop = {}, const std::function<void()>& stop = {},
+    RxProfile profile = RxProfile::normal)
 {
     const bool open_ended = bool(should_stop);
-    validate_rx_stream_options(options, open_ended);
+    validate_rx_stream_options(options, open_ended, profile);
     const unsigned depth = std::min(options.queue_depth, uint32_t(16));
     const unsigned block_bytes = options.packets_per_dma * 4096;
     struct Expected { unsigned slot, bytes; };
@@ -63,6 +73,8 @@ api::U230RxStreamReport run_rx_queued_pump(
             stopping = true;
         }
     };
+    const auto* live = consume.target<LiveRxConsumer>();
+    const bool drop_full = open_ended && live && live->drop_full;
     RxBatch batch(options, consume);
     const auto post = [&](unsigned slot) {
         const unsigned packets = open_ended ? batch.next() : std::min(remaining, options.packets_per_dma);
@@ -83,6 +95,9 @@ api::U230RxStreamReport run_rx_queued_pump(
     const unsigned frame_samples = metrics && open_ended && options.timed_start &&
         options.sample_rate_hz % 1000 == 0 ? options.sample_rate_hz / 1000 : 0;
     int64_t last_reap=0;
+    uint64_t source_gaps=0, missing_ticks=0, canceled=0;
+    uint64_t largest_skip=0, resume_tick=0;
+    int64_t resume_reap_us=0;
     report.software_queue_high_water = pending;
     while (pending) {
         poll_stop();
@@ -108,11 +123,12 @@ api::U230RxStreamReport run_rx_queued_pump(
                 " expected_bytes=" + std::to_string(expected.bytes) +
                 " max_consumer_ns=" + std::to_string(report.max_reissue_gap_ns));
         if (unused || completion.bytes < expected.bytes) end_of_data = true;
+        if (unused) ++canceled;
         if (unused || !completion.bytes) continue;
         const auto* data = buffers[completion.slot];
         const auto begin = clock::now();
         for (unsigned offset = 0; offset < completion.bytes; offset += 4096) {
-            const auto header = decode_iq_header(data + offset, 4096, false);
+            const auto header = decode_iq_header(data + offset, 4096, false, drop_full);
             if (header.length != 4096 || header.seq != uint16_t(report.packets))
                 throw std::runtime_error("U230 RX packet length/sequence discontinuity");
             if (!report.packets) {
@@ -123,8 +139,28 @@ api::U230RxStreamReport run_rx_queued_pump(
                 if (!open_ended)
                     (void)checked_last_tick(report.first_tick,options.packet_count,ticks_per_packet(options.channel_mask));
             }
-            if (header.timestamp != report.first_tick + report.samples_per_channel)
+            // The packet sequence counts committed packets, not missing
+            // source ticks. A marked restart must skip at least one tick;
+            // neither a timestamp wrap nor a split R1 pair is a valid gap.
+            const bool gap = header.sid == rx_gap_sid;
+            const uint64_t expected_tick = report.packets ? report.last_tick + 1 : report.first_tick;
+            if ((report.packets && !expected_tick) ||
+                (gap ? (!report.packets || header.timestamp <= expected_tick ||
+                        (profile == RxProfile::r1_stream && ((header.timestamp - expected_tick) & 1)))
+                     : header.timestamp != expected_tick))
                 throw std::runtime_error("U230 RX sample timestamp discontinuity");
+            // Count validated FPGA markers before the application queue can
+            // discard packets. No logging or clock read on the hot path.
+            if (gap && metrics) {
+                const auto skip = header.timestamp - expected_tick;
+                ++source_gaps;
+                missing_ticks += skip;
+                if (skip > largest_skip) {
+                    largest_skip = skip;
+                    resume_tick = header.timestamp;
+                    resume_reap_us = rx_reap_us;
+                }
+            }
             ++report.packets;
             report.samples_per_channel += 1020 / channels;
             report.last_tick = checked_last_tick(header.timestamp,1,1020/channels);
@@ -147,6 +183,12 @@ api::U230RxStreamReport run_rx_queued_pump(
         poll_stop();
         if (!stopping && (open_ended || remaining)) post(completion.slot);
     }
+    if (metrics)
+        std::fprintf(stderr, "U230_RX_DMA_SUMMARY fpga_gaps=%llu missing_ticks=%llu "
+                     "largest_skip=%llu resume_tick=%llu resume_reap_us=%lld stop_canceled=%llu\n",
+                     (unsigned long long)source_gaps, (unsigned long long)missing_ticks,
+                     (unsigned long long)largest_skip, (unsigned long long)resume_tick,
+                     (long long)resume_reap_us, (unsigned long long)canceled);
     return report;
 }
 

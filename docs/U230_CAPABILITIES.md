@@ -1,6 +1,6 @@
 # U230 公共 RF、设备时间与参考能力
 
-更新：2026-12-16。此页描述可选 RF、时间、参考及流能力查询接口。公共 RX/TX 流使用 [Device 指南](U230_DEVICE.md)；匹配的 bit/驱动和已测范围见[当前状态](U230_STATUS.md)。
+更新：2026-12-28。此页描述可选 RF、时间、参考及流能力查询接口。公共 RX/TX 流使用 [Device 指南](U230_DEVICE.md)；匹配的 bit/驱动和已测范围见[当前状态](U230_STATUS.md)。
 
 ## 查询与所有权
 
@@ -17,6 +17,8 @@ if (!caps) throw std::runtime_error("device has no U230 capability interface");
 返回指针借用 device 生命周期。旧 E-series/M300 返回 nullptr，明确不支持这组 U230 扩展；不会进入 E-series clock-reference 枚举。后端始终只持有一个 U230ControlDevice、一份设备独占租约、一份 no-OS 上下文。构造本身仍然仅核验身份，**不初始化 RF/改变参考源/启动 IQ DMA**。
 
 ## RF 初始化与配置
+
+普通应用可直接调用 `device->setSampleRate(hz)`，无需手动初始化。只读查询 `caps->getSampleRateRange()` 返回当前镜像的 Hz 范围和步进。R1 单通道支持 2.084–122.88 MS/s，步进 1 kHz；用法见 [原生采样率设置](U230_DEVICE.md)。以下完整配置示例和普通 RF 参数范围适用于 2R 镜像。
 
 ```cpp
 caps->initializeRf(); // 显式初始化 + 四分量 PN 正/负向校验；默认 DAC zero/89.75 dB
@@ -42,11 +44,11 @@ rf = caps->configureRf(rf); // 返回实际 no-OS/寄存器读回的应用配置
 
 ### 兼容旧 Device RF 方法
 
-`getSampleRate/setSampleRate` 与两方向频率复用上述全量配置路径。每路增益/衰减的 setter 走独立控制路径。需先通过可选接口显式 `initializeRf()`。通道为 0/1，越界在改硬件前拒绝。
+`getSampleRate/setSampleRate` 与两方向频率复用上述全量配置路径。每路增益/衰减的 setter 走独立控制路径。新会话中先调用 `setSampleRate()` 或显式 `initializeRf()`，再使用其余 RF 方法。通道为 0/1，越界在改硬件前拒绝。
 
 旧`Device::get_rx_gain`为uint32，负增益会抛range_error；旧TX attenuation以**整数dB**传入/返回，分数dB读回（含默认89.75）抛range_error，不能静默截断。`queryU230RxGainControl()` 与 `queryU230TxAttenuationControl()` 提供逐通道的有符号 dB 和 milli-dB 控制，普通级别更新无须为此重开 DMA。带宽和端口通过 `configureRf()` 设置。每个方向的 LO 由该方向两路共用，RX、TX LO 可分别设置。
 
-带宽和采样率切换期间，原 streamer 句柄可继续使用，阻塞读写可能返回 0，应用可重试。`U230TxStreamer::playback_report()` 返回最后一段硬件会话的 tick 和计数，`total_played_samples()` 汇总自应用启动 TX 以来各段已结算的播放数。采样率变更会更新配置代次并使设备时间换算无效，定时应用需重新设时。
+带宽和采样率切换期间，原 streamer 句柄可继续使用，阻塞读写可能返回 0，应用可重试。`U230TxStreamer::playback_report()` 返回最后一段硬件会话的 tick 和计数，`total_played_samples()` 汇总自应用启动 TX 以来各段已结算的播放数。采样率变更会更新配置代次。普通 2R 需要重新设时；R1 变速后自动从 0 建立新时基。
 
 ## 时间上下文、代次与单位
 
@@ -60,7 +62,7 @@ uint64_t ns = u230TicksToNanoseconds(ctx.snapshot.tick, ctx.sample_rate_hz);
 `getTimeContext()`在同一配置锁下返回冻结64位snapshot、sample_rate_hz、configuration_generation、rate_valid。snapshot包含tick、epoch、last_pps_tick/count/valid、source、armed、persistent applied record。未初始化可读**原始tick**，但rate=0/valid=false，不能转换秒/纳秒。
 
 - tick是每通道采样时刻，不是PCIe拍/DMA完成/主机时间/UTC。1R1T与2R2T不会改变单位。换算检查溢出、向零取整。
-- 每次成功RF配置推进配置代次；初始化、率改变、RF故障使rate_valid=false。显式立即设时或确认当前代次下一PPS实际应用后才能重新变为true。
+- 显式初始化、变速、RF 故障会使旧时基失效。R1 首次通过 `setSampleRate()` 初始化或后续实际变速时自动调用立即设时；显式 `initializeRf()` 及普通 2R 变速后需自行设时或确认下一 PPS 已应用。
 - 不能用新sample_rate解释旧时间戳；应用存档应同时存rate、epoch和配置代次。
 - `Device::getTimeTicks()`返回原始当前设备tick；`setTimestamp(tick,0)`为立即设时，mode1为下一PPS armed（不是已执行），其他mode拒绝。需确认应用结果时必须使用下述token接口。
 
@@ -68,7 +70,7 @@ uint64_t ns = u230TicksToNanoseconds(ctx.snapshot.tick, ctx.sample_rate_hz);
 
 通过 `queryU230RxStreamer(*rx)` 获取可选接口。`recv_with_metadata()` 随样本返回本次读出的 `first_tick`、会话采样率、FPGA `epoch` 和主机会话代次。启用 `one_packet` 时，接口同时返回片段偏移和剩余片段标志。
 
-时间基准在 RX ARM 的同一控制事务中采集。同一次读取中的 tick 已计入包内偏移。采样率变化使新会话的 `rate_valid` 失效，重新设时后再次起流即可恢复。零样本返回将清空元数据，间断事件仍通过 `flags` 报告。时间服务缺失时仍可读取原始 tick。旧 FIFO 接口保持原有行为。
+时间基准在 RX ARM 的同一控制事务中采集。同一次读取中的 tick 已计入包内偏移。变速后检查新会话的 `rate_valid`，若无效须停流设时后再起流。零样本返回将清空元数据，间断事件仍通过 `flags` 报告。时间服务缺失时仍可读取原始 tick。旧 FIFO 接口保持原有行为。
 
 `queryU230RxTimedStart(*rx)` 提供独立的预约接口 `start_at(tick)`。在已设时且空闲的 RX streamer 上，可在 FPGA 当前 epoch 内预约未来四秒内的首样本 tick。成功返回表示已 ARM。可以在目标 tick 前通过现有 STOP 取消。会导致 DMA 重启的 RF 改动在预约期间会被拒绝，首个已校验的数据批次入队后可照常调参。
 

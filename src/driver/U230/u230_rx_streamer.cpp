@@ -1,4 +1,5 @@
 #include "u230_rx_streamer.hpp"
+#include "u230_r1_rate.hpp"
 #include "u230_iq_protocol.hpp"
 #include "u230_realtime_batch.hpp"
 #include "u230_rx_batch.hpp"
@@ -30,8 +31,8 @@ void validate_format(uint32_t format)
 
 u230_rx_streamer::u230_rx_streamer(Run run, std::function<uint32_t()> rate,
                                  bool mask2, size_t capacity,
-                                 std::shared_ptr<std::recursive_mutex> lifecycle)
-    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2), _queue(capacity),
+                                 std::shared_ptr<std::recursive_mutex> lifecycle, bool r1)
+    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2), _r1(r1), _queue(capacity),
       _lifecycle(lifecycle ? std::move(lifecycle) : std::make_shared<std::recursive_mutex>())
 {
     if (!capacity || !_run || !_get_rate) throw std::invalid_argument("invalid U230 RX backend");
@@ -57,7 +58,7 @@ void u230_rx_streamer::require_idle() const
 
 void u230_rx_streamer::set_rx_enable_chan(uint8_t mask) const
 {
-    if (mask < 1 || mask > 3 || (mask == 2 && !_mask2))
+    if (mask < 1 || mask > 3 || (_r1 && mask != 1) || (mask == 2 && !_mask2))
         throw std::invalid_argument("unsupported U230 RX channel mask");
     std::lock_guard<std::mutex> lock(_mutex);
     if (_active && !_error && _mask == mask) return;
@@ -113,14 +114,31 @@ void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
     options.sample_rate_hz = rate;
     options.timed_start = tick.has_value();
     options.start_tick = tick.value_or(0);
-    if (_realtime && tick) {
+    const bool paired_ticks = _r1 || rate > u230::native_max_hz;
+    if (paired_ticks) {
+        if (!u230::valid_r1_rate(rate) || _mask != 1 || (options.start_tick & 1u))
+            throw std::invalid_argument("U230 R1 RX requires RX1 and an even start tick");
+        options.packets_per_dma = u230::r1_rx_batch(rate);
+    } else if (_realtime && tick) {
         // Default to a complete subframe. A smaller cap permits incremental delivery.
         const unsigned packet_ticks = 1020 / channels();
         const unsigned divisor = 1000 * packet_ticks;
         options.packets_per_dma = u230::realtime_rx_batch(
             rate, packet_ticks, (rate + divisor - 1) / divisor);
     }
-    const bool align = _realtime && tick && u230::align_rx_ms();
+    const char* policy = std::getenv("IQTAXI_U230_RX_CONTINUITY");
+    if (policy && std::strcmp(policy,"strict") && std::strcmp(policy,"elastic"))
+        throw std::invalid_argument("IQTAXI_U230_RX_CONTINUITY must be strict or elastic");
+    const bool drop_full = policy && !std::strcmp(policy,"elastic");
+    const bool align = !paired_ticks && _realtime && tick && u230::align_rx_ms();
+    // 61.44 MS/s x 2 has the same wire rate as 122.88 MS/s R1.
+    // Test R1's 16-packet alignment only on elastic, full-rate Dual.
+    // Explicit latency caps and subframe alignment always take priority.
+    if (drop_full && !paired_ticks && _realtime && tick && !align &&
+        _mask == 3 && rate == u230::native_max_hz &&
+        !std::getenv("IQTAXI_U230_RT_RX_MAX_PACKETS") &&
+        !std::getenv("IQTAXI_U230_RT_RX_BATCH_US"))
+        options.packets_per_dma = u230::r1_rx_batch(2 * rate);
     const auto cpu = _realtime && tick ? u230::realtime_cpu("IQTAXI_U230_RT_RX_CPU") : u230::WorkerCpus{};
     _head = _size = _offset = 0;
     _metrics = u230::latency_enabled();
@@ -136,11 +154,11 @@ void u230_rx_streamer::start(bool discontinuity, std::optional<uint64_t> tick)
     _rate = rate;
     _timebase = {};
     ++_generation;
-    _worker = std::thread([this, options, cpu, align] {
+    _worker = std::thread([this, options, cpu, align, drop_full] {
         try {
             u230::configure_worker("iqtaxi-u230-rx",cpu);
             api::U230RxPacketConsumer consume = [this](const uint8_t* data, size_t bytes) { enqueue(data, bytes); };
-            if (align) consume = u230::AlignedRxConsumer{std::move(consume)};
+            if (align || drop_full) consume = u230::LiveRxConsumer{std::move(consume),align,drop_full};
             _run(options, [this] { return _stop_requested.load(); }, consume,
                  [this](api::U230RxTimebase timebase) {
                      std::lock_guard<std::mutex> lock(_mutex);
@@ -218,7 +236,8 @@ void u230_rx_streamer::enqueue(const uint8_t* data, size_t bytes)
             auto& packet = _queue[tail];
             std::memcpy(packet.bytes.data(), data + (copied + index) * packet_size, packet_size);
             packet.reaped_us = _metrics ? u230::rx_reap_us : 0;
-            packet.gap = gap && index == 0;
+            // The pump has already validated the SID and actual tick jump.
+            packet.gap = (gap && index == 0) || packet.bytes[3] == u230::rx_gap_sid;
             if (++tail == _queue.size()) tail = 0;
         }
         lock.lock();
@@ -290,7 +309,13 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
         const auto* payload = _queue[_head].bytes.data() + 16;
         size_t converted = 0;
 #ifdef __SSE2__
-        if (active_channels == 1 && format == MICRORF_FORMAT_FLOAT32) {
+        if (active_channels == 1 && format == MICRORF_FORMAT_INT16) {
+            // Single-channel RX wire order is already native SC16 on x86.
+            // Keep this critical section short while draining a backlog.
+            std::memcpy(static_cast<uint8_t*>(buffs[0]) + produced * 4,
+                        payload + _offset * 4, take * 4);
+            converted = take;
+        } else if (active_channels == 1 && format == MICRORF_FORMAT_FLOAT32) {
             // Both 1R masks deliver contiguous I,Q pairs. Sign-extend four
             // samples together, leaving any fragment tail to the scalar loop.
             const auto scale = _mm_set1_ps(1.0f / rx_full_scale);
@@ -303,6 +328,21 @@ size_t u230_rx_streamer::read(void* const* buffs, size_t count, int& flags, uint
                 const auto hi = _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(samples, sign)), scale);
                 std::memcpy(output + converted * 8, &lo, sizeof(lo));
                 std::memcpy(output + converted * 8 + sizeof(lo), &hi, sizeof(hi));
+            }
+        } else if (active_channels == 2 && format == MICRORF_FORMAT_INT16) {
+            // Treat a complex SC16 sample as one opaque 32-bit lane. Split
+            // four time instants without narrowing, including unaligned fragments.
+            auto* out0 = static_cast<uint8_t*>(buffs[0]) + produced * 4;
+            auto* out1 = static_cast<uint8_t*>(buffs[1]) + produced * 4;
+            for (; converted + 4 <= take; converted += 4) {
+                const auto* input = payload + (_offset + converted) * 8;
+                __m128 a, b;
+                std::memcpy(&a, input, sizeof(a));
+                std::memcpy(&b, input + 16, sizeof(b));
+                const auto left = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2,0,2,0));
+                const auto right = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3,1,3,1));
+                std::memcpy(out0 + converted * 4, &left, sizeof(left));
+                std::memcpy(out1 + converted * 4, &right, sizeof(right));
             }
         } else if (active_channels == 2 && format == MICRORF_FORMAT_FLOAT32) {
             const auto scale = _mm_set1_ps(1.0f / rx_full_scale);

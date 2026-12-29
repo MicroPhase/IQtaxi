@@ -1,4 +1,5 @@
 #include "u230_tx_streamer.hpp"
+#include "u230_channel_mode.hpp"
 #include "u230_iq_protocol.hpp"
 #include "u230_realtime_batch.hpp"
 #include "u230_latency.hpp"
@@ -50,6 +51,34 @@ void validate_cf32(const void* input, size_t samples)
 }
 
 #ifdef __SSE2__
+// Each 32-bit lane holds I,Q on the host and Q,I on the TX wire.
+// Preserve all 16 bits; both pointers may be unaligned after a short write.
+__m128i pack_four_sc16(const uint8_t* input)
+{
+    __m128i iq;
+    std::memcpy(&iq, input, sizeof(iq));
+    return _mm_or_si128(_mm_slli_epi32(iq, 16), _mm_srli_epi32(iq, 16));
+}
+
+// A fragment never crosses a packet boundary. Keep the last 0..3 frames
+// scalar: the dual-channel MTU is 510, and either input may be unaligned.
+void pack_dual_sc16(uint8_t* dst, const uint8_t* a, const uint8_t* b, size_t count) noexcept
+{
+    size_t n = 0;
+    for (; n + 4 <= count; n += 4) {
+        const auto x = pack_four_sc16(a + 4*n);
+        const auto y = pack_four_sc16(b + 4*n);
+        const auto first = _mm_unpacklo_epi32(x, y);
+        const auto last = _mm_unpackhi_epi32(x, y);
+        std::memcpy(dst + 8*n, &first, sizeof(first));
+        std::memcpy(dst + 8*n + 16, &last, sizeof(last));
+    }
+    for (; n < count; ++n) {
+        u230::encode_sc16(dst + 8*n, true, load_sample<int16_t>(a, 2*n), load_sample<int16_t>(a, 2*n+1));
+        u230::encode_sc16(dst + 8*n + 4, true, load_sample<int16_t>(b, 2*n), load_sample<int16_t>(b, 2*n+1));
+    }
+}
+
 // Four complex samples, with the same truncation and Q/I wire order as encode_sc16.
 void pack_four_cf32(uint8_t* out, const uint8_t* input)
 {
@@ -68,8 +97,8 @@ void pack_four_cf32(uint8_t* out, const uint8_t* input)
 
 u230_tx_streamer::u230_tx_streamer(Run run, std::function<uint32_t()> rate,
                                    bool mask2, size_t capacity, size_t prefill,
-                                   std::shared_ptr<std::recursive_mutex> lifecycle)
-    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2),
+                                   std::shared_ptr<std::recursive_mutex> lifecycle, bool r1)
+    : _run(std::move(run)), _get_rate(std::move(rate)), _mask2(mask2), _r1(r1),
       _prefill(prefill), _queue(capacity),
       _lifecycle(lifecycle ? std::move(lifecycle) : std::make_shared<std::recursive_mutex>())
 {
@@ -84,7 +113,7 @@ u230_tx_streamer::~u230_tx_streamer()
 
 void u230_tx_streamer::set_channel_mask(uint8_t mask)
 {
-    if (mask < 1 || mask > 3 || (mask == 2 && !_mask2))
+    if (mask < 1 || mask > 3 || (_r1 && mask != 1) || (mask == 2 && !_mask2))
         throw std::invalid_argument("unsupported U230 TX channel mask");
     std::lock_guard<std::recursive_mutex> lifecycle(*_lifecycle);
     std::lock_guard<std::mutex> lock(_mutex);
@@ -137,6 +166,7 @@ void u230_tx_streamer::set_start_tick(uint64_t tick)
     std::lock_guard<std::mutex> lock(_mutex);
     if ((_worker.joinable() && !_standby) || !_closed)
         throw std::logic_error("set U230 TX start tick before starting the stream");
+    u230::validate_tx_grid(_mask, _get_rate(), tick, _r1);
     _pending_first_tick = tick;
 }
 
@@ -199,6 +229,9 @@ size_t u230_tx_streamer::enqueue(const buffs_type& buffers, size_t count, uint32
     std::unique_lock<std::mutex> lock(_mutex);
     if (!count) {
         if (metadata && metadata->flags_valid && metadata->end_of_burst) {
+            const auto generation = _generation;
+            _space.wait(lock, [this] { return !_packing; });
+            if (_generation != generation) return 0;
             if (_closed) throw std::logic_error("U230 TX EOB without an active stream");
             const auto previous_size = _size;
             if (_partial_samples) flush_partial_locked(channels(), 1020 / channels());
@@ -223,17 +256,19 @@ size_t u230_tx_streamer::enqueue(const buffs_type& buffers, size_t count, uint32
         return capacity > _partial_samples ? capacity - _partial_samples : 0;
     };
     const auto ready = [&] {
-        return _closed || _generation != generation || available_samples() != 0;
+        return _closed || _generation != generation || (!_packing && available_samples() != 0);
     };
     if (!timeout) _space.wait(lock, ready);
     else if (timeout->count() && !_space.wait_for(lock, *timeout, ready)) return 0;
     if (_generation != generation) return 0;
     if (_error) std::rethrow_exception(_error);
-    if (_closed) return 0;
+    if (_closed || _packing) return 0;
     if (metadata && metadata->flags_valid) {
         if (metadata->start_of_burst && _accepted_samples)
             throw std::invalid_argument("U230 TX start-of-burst received after samples were accepted");
         if (metadata->has_time) {
+            if (_elastic && _accepted_samples)
+                throw std::invalid_argument("U230 elastic TX supports only a timed first sample");
             if (!_expected_tick || metadata->timestamp != *_expected_tick)
                 throw std::invalid_argument("U230 TX timestamp is not contiguous with the active burst");
         }
@@ -248,17 +283,67 @@ size_t u230_tx_streamer::enqueue(const buffs_type& buffers, size_t count, uint32
         for (size_t channel = 0; channel < channel_count; ++channel)
             validate_cf32(buffers[channel], accepted);
     }
-    const auto previous_size = _size;
-    for (size_t sample = 0; sample < accepted;) {
+    auto previous_size = _size;
+    size_t sample = 0;
 #ifdef __SSE2__
-        if (channel_count == 1 && format == MICRORF_FORMAT_FLOAT32) {
+    if (channel_count == 2 && format == MICRORF_FORMAT_INT16) {
+        // Admission reserved enough free slots. Consumers can only advance
+        // the head and reduce _size equally, so the unpublished tail is
+        // stable even across wrap. No writer, STOP or EOB can overtake it.
+        auto slot = (_head + _size) % _queue.size();
+        auto partial = _partial_samples;
+        const auto* a = static_cast<const uint8_t*>(buffers[0]);
+        const auto* b = static_cast<const uint8_t*>(buffers[1]);
+        const bool release = _policy != u230::TxPolicy::legacy && accepted >= mtu;
+        if (release) {
+            _packing = true;
+            lock.unlock();
+        }
+        size_t packets = 0;
+        while (sample < accepted) {
+            const auto span = std::min(accepted - sample, mtu - partial);
+            const bool full = partial + span == mtu;
+            auto* dst = full ? _queue[slot].data() : _partial_payload.data();
+            if (full && partial) std::memcpy(dst, _partial_payload.data(), 8*partial);
+            pack_dual_sc16(dst + 8*partial, a + 4*sample, b + 4*sample, span);
+            sample += span;
+            partial += span;
+            if (full) {
+                if (_measure) _packet_times[slot].ready = u230::monotonic_us();
+                if (++slot == _queue.size()) slot = 0;
+                ++packets;
+                partial = 0;
+            }
+        }
+        if (release) {
+            lock.lock();
+            _packing = false;
+            _space.notify_all();
+            if (_error) std::rethrow_exception(_error);
+            previous_size = _size;
+        }
+        _partial_samples = partial;
+        _size += packets;
+        _accepted += packets;
+    }
+#endif
+    while (sample < accepted) {
+#ifdef __SSE2__
+        if (channel_count == 1) {
             const size_t span = std::min(accepted - sample, mtu - _partial_samples);
             if (span >= 4) {
-                const auto* src = static_cast<const uint8_t*>(buffers[0]) + 8*sample;
+                const auto* src = static_cast<const uint8_t*>(buffers[0]);
                 auto* dst = _partial_payload.data() + 4*_partial_samples;
                 const size_t bulk = span - span % 4;
-                for (size_t n = 0; n < bulk; n += 4)
-                    pack_four_cf32(dst + 4*n, src + 8*n);
+                if (format == MICRORF_FORMAT_INT16) {
+                    for (size_t n = 0; n < bulk; n += 4) {
+                        const auto qi = pack_four_sc16(src + 4*(sample+n));
+                        std::memcpy(dst + 4*n, &qi, sizeof(qi));
+                    }
+                } else {
+                    for (size_t n = 0; n < bulk; n += 4)
+                        pack_four_cf32(dst + 4*n, src + 8*(sample+n));
+                }
                 sample += bulk;
                 _partial_samples += bulk;
                 if (_partial_samples == mtu) flush_partial_locked(channel_count, mtu);
@@ -362,6 +447,14 @@ void u230_tx_streamer::start(bool reconfigure)
     options.queue_depth = 16;
     options.lead_ticks = options.sample_rate_hz / 50; // 20 ms after application prefill.
     options.first_tick = _pending_first_tick.value_or(0);
+    u230::validate_tx_grid(_mask, options.sample_rate_hz, options.first_tick, _r1);
+    const auto* continuity = std::getenv("IQTAXI_U230_TX_CONTINUITY");
+    if (continuity && std::strcmp(continuity,"strict") && std::strcmp(continuity,"elastic"))
+        throw std::invalid_argument("IQTAXI_U230_TX_CONTINUITY must be strict or elastic");
+    _elastic = continuity && !std::strcmp(continuity,"elastic");
+    // validate_tx_grid enforces R1 lane constraints. The active TX bank
+    // advertises elastic playback independently of the physical format.
+    _idle_us = 0;
     _policy = _realtime && _pending_first_tick ? u230::realtime_tx_policy() : u230::TxPolicy::legacy;
     const auto cpu = _realtime && _pending_first_tick ? u230::realtime_cpu("IQTAXI_U230_RT_TX_CPU") : u230::WorkerCpus{};
     if (_realtime && _pending_first_tick) {
@@ -426,8 +519,16 @@ unsigned u230_tx_streamer::pull_ready(uint8_t* payload, unsigned limit,
     const auto locked = _measure ? u230::monotonic_us() : 0;
     const bool waited = !_size && !_closed;
     const unsigned partial = _size ? 0 : _partial_samples;
-    if (!_data.wait_for(lock, source_timeout, [this] { return _size || _closed; }))
-        throw std::runtime_error("U230 TX application stopped supplying IQ packets");
+    if (waited) {
+        const auto ready = [this] { return _size || _closed; };
+        if (_elastic) {
+            const auto begin = u230::monotonic_us();
+            _data.wait(lock, ready);
+            _idle_us += u230::monotonic_us()-begin;
+        } else if (!_data.wait_for(lock, source_timeout, ready)) {
+            throw std::runtime_error("U230 TX application stopped supplying IQ packets");
+        }
+    }
     if (!_size) return 0;
     const unsigned count = unsigned(std::min<size_t>(_size,limit));
     const auto taken = _measure ? u230::monotonic_us() : 0;
@@ -465,6 +566,7 @@ void u230_tx_streamer::run(const api::U230TxStreamOptions& options, std::optiona
             const bool submit_ready = _realtime && _timed_rate && ready && !std::strcmp(ready,"1");
             lock.unlock();
             u230::LiveTxSource live{this, submit_ready, _policy};
+            if (_elastic) live.idle_us = &_idle_us;
             if (_timed_rate && _auto_tx4) live.preload_limit = 3;
             if (_policy != u230::TxPolicy::legacy)
                 live.take_ready = [](u230_tx_streamer* stream, uint8_t* dst, unsigned cap, u230::TxPullTiming* times) {
@@ -498,7 +600,7 @@ void u230_tx_streamer::set_stream_tx_stop()
         _standby = false;
         const auto channel_count = channels();
         const auto mtu = 1020 / channel_count;
-        _space.wait(lock, [this] { return _size < _queue.size() || _partial_samples == 0; });
+        _space.wait(lock, [this] { return !_packing && (_size < _queue.size() || !_partial_samples); });
         const auto previous_size = _size;
         if (_partial_samples) flush_partial_locked(channel_count, mtu);
         _closed = true;

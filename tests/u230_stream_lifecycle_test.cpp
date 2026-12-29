@@ -21,7 +21,69 @@ template<class E=std::exception,class F> void fails(F f) {
     try { f(); } catch(const E&) { return; }
     throw std::runtime_error("expected failure was not reported");
 }
+void r1_rates() {
+    for (uint32_t rate=2084000;rate<=122880000;rate+=1000) {
+        const auto packets=u::r1_rx_batch(rate);
+        check(packets<=128 && uint64_t(packets)*1020*1000>=rate, "R1 DMA window");
+        auto p=u::r1_clock_plan(rate);
+        const unsigned scale=p.bypass ? 2 : 1;
+        check(p.bypass==(rate>61440000) && p.rx.back()*scale==rate && p.tx.back()*scale==rate,
+              "R1 effective rate");
+        check(p.rx[0]==p.tx[0] && p.rx[0]>=715000000 && p.rx[0]<=1430000000 &&
+              (!p.bypass || p.rx[0]==2*p.rx[1] || p.rx[0]==4*p.rx[1]),"BBPLL range/divider");
+        check((p.rx[1]==2*p.tx[1] || p.rx[1]==p.tx[1]) && p.rx[1]>=25000000 &&
+              p.rx[1]<=640000000 && p.tx[1]<=320000000,"R1 converter clocks");
+        const auto div=p.rx[0]/p.rx[1];
+        check(div>=2 && div<=64 && !(div&(div-1)) && p.rx[1]*div==p.rx[0],"ADC divider");
+        const auto check_filter = [rate](uint8_t filter,uint32_t converter) {
+            check((filter&0xc3)==0x40 && converter==rate*(1+((filter>>4)&3))*
+                  (1+((filter>>3)&1))*(1+((filter>>2)&1)),"R1 filter byte disagrees with output rate");
+        };
+        check_filter(p.rx_filter,p.rx[1]);
+        check_filter(p.tx_filter,p.tx[1]);
+        check(p.rx[3]*scale==2*rate,"R1 DATA_CLK mismatch");
+    }
+    for (auto rate : {2083000u,30720001u,61440001u,122881000u})
+        fails<std::invalid_argument>([&]{ u::r1_clock_plan(rate); });
+    u::validate_tx_grid(3,61440000,1); // regular two-channel image
+    u::validate_tx_grid(3,30720000,1);
+    for (auto rate : {2084000u,3840000u,30720000u,61440000u,76800000u,100000000u,122880000u}) {
+        u::validate_tx_grid(1,rate,2,true);
+        fails<std::invalid_argument>([&]{ u::validate_tx_grid(1,rate,1,true); });
+        fails<std::invalid_argument>([&]{ u::validate_tx_grid(3,rate,2,true); });
+    }
+}
 void capabilities() {
+    r1_rates();
+    const auto dual = u::decode_stream_capabilities(2,0x2fe03,2,0x17f);
+    const auto single = u::decode_stream_capabilities(2,0x3ee03,2,0x76f);
+    check(dual.unified() && dual.paired_mask2 && !dual.r1_rx() &&
+          dual.sampleRateRange().maximum==61440000, "unified dual format");
+    check(single.unified() && single.r1_duplex() && !single.paired_mask2 &&
+          single.sampleRateRange().maximum==122880000, "unified single format");
+    for (auto bad : {u::decode_stream_capabilities(2,0x2fe03,2,0x76f),
+                     u::decode_stream_capabilities(2,0x3ee03,2,0x17f),
+                     u::decode_stream_capabilities(2,0x1ee03,2,0x76f),
+                     u::decode_stream_capabilities(2,0x2fe03,1,0x17f)})
+        check(!bad.unified(),"mismatched or legacy image cannot switch");
+    const auto rx_only=u::decode_stream_capabilities(2,0x1ee03,0,0);
+    const auto range=rx_only.sampleRateRange();
+    check(range.minimum==2084000 && range.maximum==122880000 && range.step==1000,
+          "R1 RX rate grid");
+    check(rx_only.r1_rx_only() && !rx_only.tx_source_stop,"original R1 admits TX");
+    for (auto features : {0x36fu,0x3efu}) {
+        const auto r1=u::decode_stream_capabilities(2,0x1ee03,2,features);
+        check(r1.sampleRateRange().maximum==122880000,"R1 duplex rate range");
+        check(r1.r1_duplex() && r1.tx_source_stop && r1.timed_tx && !r1.paired_mask2,"R1 duplex negotiation");
+    }
+    for (auto mismatch : {u::decode_stream_capabilities(2,0x1ee03,2,0x16f),
+                          u::decode_stream_capabilities(2,0x1ee03,2,0x37f),
+                          u::decode_stream_capabilities(2,0x1ee03,1,0x36f),
+                          u::decode_stream_capabilities(2,0x3e03,2,0x36f)}) {
+        fails<std::runtime_error>([&]{ mismatch.sampleRateRange(); });
+        check(!mismatch.r1_duplex() && !mismatch.finite_tx && !mismatch.tx_source_stop,
+              "mismatched R1 banks admitted TX");
+    }
     const auto c=u::decode_stream_capabilities(2,0x3e03,2,0x1f);
     check(c.finite_rx && c.finite_tx && c.timed_rx && c.timed_tx && c.paired_mask2,"finite capability decode");
     check(c.rx_source_unbounded && c.rx_source_stop && !c.tx_source_stop,"source contract");

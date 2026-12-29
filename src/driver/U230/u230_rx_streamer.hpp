@@ -25,7 +25,7 @@ public:
 
     // 4096 packets cover about 34 ms of host scheduling latency at 2R/61.44 MS/s.
     u230_rx_streamer(Run run, std::function<uint32_t()> rate, bool mask2, size_t capacity = 4096,
-                     std::shared_ptr<std::recursive_mutex> lifecycle = {});
+                     std::shared_ptr<std::recursive_mutex> lifecycle = {}, bool r1 = false);
     ~u230_rx_streamer() override;
 
     size_t get_num_channels() const override;
@@ -73,7 +73,7 @@ private:
 
     Run _run;
     std::function<uint32_t()> _get_rate;
-    const bool _mask2;
+    const bool _mask2, _r1;
     std::vector<Packet> _queue;
     std::shared_ptr<std::recursive_mutex> _lifecycle;
     mutable std::mutex _mutex;

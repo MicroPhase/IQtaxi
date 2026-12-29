@@ -7,8 +7,10 @@ namespace sdr { namespace driver { namespace u230 {
 
 // Private opt-in marker carried through the existing synchronous callback
 // interface. Direct capture callers keep their fixed-length DMA contract.
-struct AlignedRxConsumer {
+struct LiveRxConsumer {
     api::U230RxPacketConsumer consume;
+    bool align_ms = true;
+    bool drop_full = false;
     void operator()(const uint8_t* data, size_t bytes) const { consume(data, bytes); }
 };
 
@@ -20,8 +22,9 @@ public:
     RxBatch(const api::U230RxStreamOptions& options, const api::U230RxPacketConsumer& consumer)
         : minimum(options.packets_per_dma)
     {
+        const auto* live = consumer.target<LiveRxConsumer>();
         if (minimum <= 1 || !options.timed_start || options.packet_count ||
-            !consumer.target<AlignedRxConsumer>()) return;
+            !live || !live->align_ms) return;
         const unsigned packet_rate = 1000 * ticks_per_packet(options.channel_mask);
         const unsigned rate = options.sample_rate_hz;
         if (rate < packet_rate) return; // Cannot complete one packet per ms.

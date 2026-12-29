@@ -73,6 +73,9 @@ add_iqtaxi_example(m300_flash_update m300/m300_flash_update.cpp)
 target_link_options(m300_flash_update PRIVATE -Wl,--disable-new-dtags)
 
 if(ENABLE_U230_PCIE)
+    add_iqtaxi_example(u230_sample_rate u230/u230_sample_rate.cpp)
+    # Prefer this build over an older IQTAXI in LD_LIBRARY_PATH.
+    target_link_options(u230_sample_rate PRIVATE -Wl,--disable-new-dtags -Wl,--no-as-needed)
     add_iqtaxi_example(u230_rf_stream u230/u230_rf_stream.cpp)
     add_iqtaxi_example(u230_tx_duplex u230/u230_tx_duplex.cpp)
     add_iqtaxi_example(u230_rx_stream u230/u230_rx_stream.cpp)

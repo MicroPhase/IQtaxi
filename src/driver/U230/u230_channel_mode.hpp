@@ -1,4 +1,5 @@
 #pragma once
+#include "u230_r1_rate.hpp"
 #include "../../../include/sdr/api/U230Time.hpp"
 #include <cstdint>
 #include <chrono>
@@ -18,6 +19,10 @@ inline unsigned physical_channel(uint32_t mask,unsigned lane) {
     return mask==2 ? 1u : lane;
 }
 inline uint64_t ticks_per_packet(uint32_t mask) { return 1020/channel_count(mask); }
+inline void validate_tx_grid(uint32_t mask, uint32_t rate, uint64_t start, bool r1 = false) {
+    if ((r1 || rate > native_max_hz) && (!valid_r1_rate(rate) || mask != 1 || (start & 1u)))
+        throw std::invalid_argument("U230 R1 TX requires channel 0 and an even start tick");
+}
 inline uint64_t checked_last_tick(uint64_t first, uint64_t packets, uint64_t step) {
     if(!packets || !step || packets>std::numeric_limits<uint64_t>::max()/step ||
        packets*step-1>std::numeric_limits<uint64_t>::max()-first)
@@ -49,6 +54,22 @@ struct TxClockSample {
     uint64_t tick;
     std::chrono::steady_clock::time_point before, after;
 };
+
+// The first DMA is already reaped. At high rates even half the
+// snapshot latency can exceed the time covered by the first batch.
+// Release the next DMA at the earliest plausible launch, but cap early
+// backpressure at one FIFO time relative to the midpoint estimate.
+// The DAC still enforces the original, exact first tick.
+inline std::chrono::steady_clock::time_point tx_continuation_deadline(
+        const TxClockSample& s, uint64_t first, uint32_t rate, uint64_t packet_ticks)
+{
+    if (s.tick >= first) return s.after;
+    const auto earliest = checked_startup_deadline(s.before,first-s.tick,rate);
+    const auto fifo = checked_startup_deadline({},32*packet_ticks,rate).time_since_epoch();
+    const auto half = (s.after-s.before)/2;
+    if (half <= fifo) return earliest;
+    return checked_startup_deadline(s.before+(half-fifo),first-s.tick,rate);
+}
 
 // The FPGA latch occurs somewhere between the command and the final read.
 // Only refresh a successful but ambiguous sample, never a failed command.

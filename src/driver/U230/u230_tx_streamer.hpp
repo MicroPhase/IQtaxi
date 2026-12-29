@@ -21,7 +21,7 @@ public:
     // Buffer approximately 34 ms of upstream scheduling jitter at 2T/61.44 MS/s.
     u230_tx_streamer(Run run, std::function<uint32_t()> rate, bool mask2,
                      size_t capacity = 4096, size_t prefill = 2048,
-                     std::shared_ptr<std::recursive_mutex> lifecycle = {});
+                     std::shared_ptr<std::recursive_mutex> lifecycle = {}, bool r1 = false);
     ~u230_tx_streamer() override;
     void set_channel_mask(uint8_t mask) override;
     api::U230TxStreamReport playback_report() const override;
@@ -59,11 +59,13 @@ private:
     unsigned pull_ready(uint8_t*, unsigned, u230::TxPullTiming*, bool* empty_open);
     u230::TxPolicy _policy = u230::TxPolicy::legacy;
     bool _auto_tx4 = false;
+    bool _elastic = false;
+    int64_t _idle_us = 0;
     size_t channels() const { return _mask == 3 ? 2 : 1; }
 
     Run _run;
     std::function<uint32_t()> _get_rate;
-    const bool _mask2;
+    const bool _mask2, _r1;
     const size_t _prefill;
     std::vector<std::array<uint8_t, 4080>> _queue;
     struct PacketTime { int64_t ready, published; };
@@ -75,11 +77,12 @@ private:
     mutable std::mutex _mutex;
     std::condition_variable _data, _space;
     std::thread _worker;
-    uint8_t _mask = 3;
+    uint8_t _mask = _r1 ? 1 : 3;
     size_t _head = 0, _size = 0;
     uint64_t _generation = 0, _accepted = 0, _accepted_samples = 0, _settled_samples = 0;
     std::optional<uint64_t> _pending_first_tick, _expected_tick;
     bool _closed = true;
+    bool _packing = false; // An application writer owns the unpublished tail.
     bool _realtime = false;
     bool _standby = false;
     std::optional<api::U230TxStreamOptions> _worker_options;

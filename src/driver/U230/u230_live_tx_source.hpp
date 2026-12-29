@@ -66,6 +66,8 @@ struct LiveTxSource {
     mutable bool empty_open = false;
     mutable TxPullTiming timing{};
     unsigned preload_limit = 0; // zero keeps the negotiated DMA batch size
+    // Live R1 only: worker-owned producer wait time, separate from DMA stalls.
+    int64_t* idle_us = nullptr;
     bool operator()(uint8_t* payload, size_t bytes, uint64_t) const;
 };
 }

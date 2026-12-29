@@ -21,6 +21,10 @@ inline api::U230StreamCapabilities decode_stream_capabilities(
     c.rx_source_unbounded=c.finite_rx;
     c.rx_source_stop=c.finite_rx;
     c.tx_source_stop=supports_ordered_tx_stop(tx_version, tx_features);
+    if ((rx_features & 0x10000u) || (tx_features & 0x200u)) {
+        c.paired_mask2 = false;
+        if (!c.r1_duplex()) c.finite_tx = c.timed_tx = c.tx_source_stop = false;
+    }
     return c;
 }
 }}}

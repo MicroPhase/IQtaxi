@@ -1,4 +1,5 @@
 #include "u230_device_impl.hpp"
+#include "u230_r1_rate.hpp"
 #include "u230_discovery.hpp"
 #include "u230_rx_streamer.hpp"
 #include "u230_tx_streamer.hpp"
@@ -62,7 +63,7 @@ api::rx_streamer::sptr u230_device_impl::get_rx_stream()
             control->receiveRxUntilStoppedWithTimebase(options, stop, std::chrono::milliseconds(1000), consume, armed);
         },
         [control = _control] { return control->getRfConfiguration().sample_rate_hz; },
-        caps.paired_mask2, rx_queue_packets(), _stream_lifecycle);
+        caps.paired_mask2, rx_queue_packets(), _stream_lifecycle, caps.r1_rx());
     _rx_stream = stream;
     return stream;
 #else
@@ -80,7 +81,7 @@ api::tx_streamer::sptr u230_device_impl::get_tx_stream()
         [control = _control](const auto& options, const auto& source) {
             return control->transmitTxUntilDrained(options, std::chrono::milliseconds(1000), source);
         },
-        [control = _control] { return control->getStreamSampleRate(); }, caps.paired_mask2, 4096, 64, _stream_lifecycle);
+        [control = _control] { return control->getStreamSampleRate(); }, caps.paired_mask2, 4096, 64, _stream_lifecycle, caps.r1_duplex());
     _tx_stream = stream;
     return stream;
 #else
@@ -100,11 +101,38 @@ void validate_channel(size_t c) {
 }
 }
 uint32_t u230_device_impl::getSampleRate() { return getRfConfiguration().sample_rate_hz; }
-void u230_device_impl::setSampleRate(double rate) {
-    if(!std::isfinite(rate) || rate<2083334 || rate>61440000 || std::floor(rate)!=rate)
-        throw std::invalid_argument("U230 sample rate requires an integer 2083334..61440000 Hz");
+api::U230Ad9361Report u230_device_impl::initializePhysicalMode(
+    api::U230PhysicalMode mode, const api::U230Ad9361Options& options) {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
-    auto config=getRfConfiguration();config.sample_rate_hz=static_cast<uint32_t>(rate);configureRf(config);
+    std::lock_guard<std::recursive_mutex> lifecycle(*_stream_lifecycle);
+    if (!_rx_stream.expired() || !_tx_stream.expired())
+        throw api::U230StateError("stop and release U230 RX/TX handles before changing physical mode");
+    return initialize_rf(options, mode);
+}
+void u230_device_impl::setSampleRate(double rate) {
+    if (!std::isfinite(rate) || rate < api::U230StreamCapabilities::normal_rates_hz.minimum ||
+        rate > u230::r1_max_hz || std::floor(rate) != rate)
+        throw std::invalid_argument("U230 sample rate must be an integer Hz within the device range");
+    const auto hz = static_cast<uint32_t>(rate);
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    if (rf_unconfigured()) {
+        std::lock_guard<std::recursive_mutex> lifecycle(*_stream_lifecycle);
+        api::U230Ad9361Options options;
+        options.sample_rate_hz = hz;
+        if (hz > u230::native_max_hz && getStreamCapabilities().unified()) {
+            initializePhysicalMode(api::U230PhysicalMode::Single, options);
+            return;
+        }
+        initializeRf(options);
+        // Match the epoch established by subsequent R1 rate switches.
+        const auto caps = getStreamCapabilities();
+        if (caps.r1_rx() || caps.unified()) setTimeNow(0);
+        return;
+    }
+    auto config = getRfConfiguration();
+    if (config.sample_rate_hz == hz) return;
+    config.sample_rate_hz = hz;
+    configureRf(config);
 }
 api::U230RfConfiguration u230_device_impl::configureRf(const api::U230RfConfiguration& config)
 {

@@ -36,7 +36,7 @@ static std::array<uint8_t,4096> packet(uint8_t mask, uint64_t tick)
 
 // Exercise both single-channel masks, unaligned output, non-vector tails
 // and an odd input offset across the 1020-sample packet boundary.
-static void check_single_cf32(uint8_t mask)
+static void check_single_formats(uint8_t mask)
 {
     constexpr uint64_t first = 0xffffffffULL - 3;
     std::array<uint8_t,8192> data{};
@@ -74,11 +74,57 @@ static void check_single_cf32(uint8_t mask)
         pos += count;
     }
     stream._stop();
+
+    stream.set_sample_format(MICRORF_FORMAT_INT16);
+    stream._start();
+    pos = 0;
+    for (unsigned count : {1u, 6u, 1020u, 1013u}) {
+        std::array<int16_t,2042> out{};
+        out.fill(12345);
+        void* buffers[]{out.data() + 1};
+        int flags = 0;
+        uint64_t tick = 0;
+        check(stream.recv_from_fifo_ticks(buffers, count, flags, tick, 500000) == count &&
+              !flags && tick == first + pos, "1R SC16 tick/count");
+        for (unsigned i = 0; i < count; ++i) {
+            const auto v = value(pos + i);
+            check(out[1 + 2*i] == v && out[2 + 2*i] == -1 - v, "1R SC16 I/Q");
+        }
+        check(out.front() == 12345 && out[1 + 2*count] == 12345, "1R SC16 buffer overrun");
+        pos += count;
+    }
+    stream._stop();
 }
 
 // Distinct I/Q values in each channel and time instant detect lane swaps.
 // Odd reads exercise the scalar tail and restart conversion at an odd offset.
-static void check_dual_cf32()
+static void check_gap_in_dma()
+{
+    auto a=packet(3,100), b=packet(3,615);
+    b[3]=u230::rx_gap_sid;
+    std::array<uint8_t,8192> data{};
+    std::copy(a.begin(),a.end(),data.begin());
+    std::copy(b.begin(),b.end(),data.begin()+4096);
+    u230_rx_streamer stream([&](const auto&,const auto& stop,const auto& consume,const auto& ready) {
+        consume(data.data(),data.size());
+        ready({});
+        while(!stop()) std::this_thread::sleep_for(1ms);
+    }, []{return 61440000u;},true,2);
+    stream.set_rx_enable_chan(3);
+    stream._start();
+    std::array<float,2040> x{},y{};
+    void* out[]{x.data(),y.data()};
+    int flags=0;
+    uint64_t tick=0;
+    auto read=[&]{return stream.recv_from_fifo_ticks(out,1020,flags,tick,500000);};
+    check(read()==510 && !flags && tick==100,"crossed RX overflow");
+    check(!read() && flags==RX_FIFO_FLAG_DISCONTINUITY_BEFORE,"missing RX overflow");
+    check(read()==510 && !flags && tick==615,"did not resume at physical tick");
+    stream._stop();
+}
+
+template<typename T>
+static void check_dual_format(uint32_t format)
 {
     constexpr unsigned frames_per_packet = 510;
     constexpr uint64_t first_tick = 0x200000001ULL;
@@ -103,21 +149,21 @@ static void check_dual_cf32()
         while (!stop()) std::this_thread::sleep_for(1ms);
     }, [] { return 61440000u; }, true, packets.size());
     stream.set_rx_enable_chan(3);
-    stream.set_sample_format(MICRORF_FORMAT_FLOAT32);
+    stream.set_sample_format(format);
     stream._start();
-    std::array<std::array<float, 2 * frames_per_packet + 1>, 2> outputs{};
+    std::array<std::array<T, 2 * frames_per_packet + 1>, 2> outputs{};
     void* buffers[]{outputs[0].data() + 1, outputs[1].data() + 1};
     unsigned offset = 0;
     for (const unsigned count : {3u, 509u, 507u, 1u}) {
         int flags = 0;
         uint64_t tick = 0;
         check(stream.recv_from_fifo_ticks(buffers, count, flags, tick, 500000) == count &&
-              flags == 0 && tick == first_tick + offset, "2R CF32 partial read metadata");
+              flags == 0 && tick == first_tick + offset, "2R partial read metadata");
         for (unsigned c = 0; c < 2; ++c)
             for (unsigned n = 0; n < count; ++n)
                 for (unsigned k = 0; k < 2; ++k)
-                    check(outputs[c][1 + 2 * n + k] == value(offset + n, c, k) / 2048.f,
-                          "2R CF32 I/Q sample mismatch");
+                    check(outputs[c][1 + 2 * n + k] == value(offset + n, c, k) /
+                          (format == MICRORF_FORMAT_FLOAT32 ? 2048.f : 1.f), "2R I/Q sample mismatch");
         offset += count;
     }
     stream._stop();
@@ -236,6 +282,33 @@ static void check_rx_boundaries(uint32_t rate, unsigned mask, unsigned cap, bool
     unsetenv("IQTAXI_U230_RT_RX_MAX_PACKETS");
 }
 
+static void check_full_rate_dual()
+{
+    unsigned batch=0;
+    u230_rx_streamer rx([&](const auto& opts,const auto& stopped,const auto& consume,const auto& ready){
+        batch=opts.packets_per_dma;
+        ready({});
+        while(!stopped())std::this_thread::sleep_for(1ms);
+    },[]{return 61440000u;},true,256);
+    rx.set_rx_enable_chan(3);
+    rx.enable_realtime_rx();
+    auto run=[&](unsigned expected){
+        rx.start_at(6144000);
+        rx._stop();
+        check(batch==expected,"full-rate dual batch mismatch");
+    };
+    run(121);
+    setenv("IQTAXI_U230_RX_CONTINUITY","elastic",1);
+    run(128);
+    setenv("IQTAXI_U230_RT_RX_MAX_PACKETS","32",1);
+    run(32);
+    unsetenv("IQTAXI_U230_RT_RX_MAX_PACKETS");
+    setenv("IQTAXI_U230_RT_RX_ALIGN_MS","1",1);
+    run(121);
+    unsetenv("IQTAXI_U230_RT_RX_ALIGN_MS");
+    unsetenv("IQTAXI_U230_RX_CONTINUITY");
+}
+
 static void check_realtime_rx_batch()
 {
     unsigned observed = 0;
@@ -325,6 +398,7 @@ try {
     check_rx_worker_cpu();
 #endif
 #ifndef _WIN32
+    check_full_rate_dual();
     check_realtime_rx_batch();
     check_rx_boundaries(7680000, 1, 4, false);
     check_rx_boundaries(7680000, 1, 4, true);
@@ -364,9 +438,11 @@ try {
     must_stop([&]{ live._start(); });
     check(live.awaiting_timed_start(), "repeated settings disturbed pending RX");
     live._stop();
-    check_single_cf32(1);
-    check_single_cf32(2);
-    check_dual_cf32();
+    check_single_formats(1);
+    check_single_formats(2);
+    check_gap_in_dma();
+    check_dual_format<float>(MICRORF_FORMAT_FLOAT32);
+    check_dual_format<int16_t>(MICRORF_FORMAT_INT16);
     check_session_metadata();
     constexpr uint64_t first = 0x1fffffffcULL;
     for (uint8_t mask : {1,2,3}) {

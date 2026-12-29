@@ -23,9 +23,14 @@ uint64_t allocate_time_request() {
 u230_device_capabilities::u230_device_capabilities(int id)
     : _control(std::make_shared<api::U230ControlDevice>(id)) {}
 api::U230Ad9361Report u230_device_capabilities::initializeRf(const api::U230Ad9361Options& options) {
+    return initialize_rf(options, std::nullopt);
+}
+api::U230Ad9361Report u230_device_capabilities::initialize_rf(
+    const api::U230Ad9361Options& options, std::optional<api::U230PhysicalMode> mode) {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     try {
-        const auto result=_control->initializeAd9361(options);
+        const auto result = mode ? _control->initializePhysicalMode(*mode, options)
+                                 : _control->initializeAd9361(options);
         ++_generation; _rate=result.sample_rate_hz;
         _pending_time.reset(); _time_request_id=0;
         return result;
@@ -61,6 +66,10 @@ uint32_t u230_device_capabilities::setTxAttenuation(size_t channel, uint32_t att
 void u230_device_capabilities::prepareRxRestart() {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
     _control->prepareRxRestart();
+}
+void u230_device_capabilities::enableR1Tx(api::U230R1Route route) {
+    std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);
+    _control->enableR1Tx(route);
 }
 void u230_device_capabilities::muteRfTx() {
     std::lock_guard<std::recursive_mutex> lock(_configuration_mutex);

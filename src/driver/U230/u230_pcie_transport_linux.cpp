@@ -6,12 +6,54 @@
 #include <fcntl.h>
 #include <stdexcept>
 #include <string>
+#include "u230_latency.hpp"
+#include <sys/resource.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace sdr { namespace driver { namespace u230 {
 namespace {
+
+// Opt-in diagnosis of long calls across the Linux userspace/kernel boundary.
+// Keep only the worst observation per operation, and print outside the hot path.
+struct RingStall {
+    const char* op;
+    int64_t begin = 0, duration = 0, cpu = 0;
+    long voluntary = 0, preempted = 0;
+    int result = 0;
+    bool completed = false;
+    static int64_t cpu_us(const rusage& r) {
+        return (int64_t(r.ru_utime.tv_sec) + r.ru_stime.tv_sec)*1000000 +
+               r.ru_utime.tv_usec + r.ru_stime.tv_usec;
+    }
+    template<class F> int measure(bool enabled, F call) {
+        if (!enabled) return call();
+        rusage a{}, b{};
+        if (getrusage(RUSAGE_THREAD,&a)) return call();
+        const auto start = monotonic_us();
+        const int rc = call();
+        const int error = errno;
+        const auto dt = monotonic_us() - start;
+        if (dt >= 2000 && dt > duration && !getrusage(RUSAGE_THREAD,&b)) {
+            begin = start;
+            duration = dt;
+            cpu = cpu_us(b) - cpu_us(a);
+            voluntary = b.ru_nvcsw - a.ru_nvcsw;
+            preempted = b.ru_nivcsw - a.ru_nivcsw;
+            result = rc ? error : 0;
+        }
+        errno = error;
+        return rc;
+    }
+    void flush() {
+        if (duration) {
+            std::fprintf(stderr,"U230_RING_STALL op=%s begin_us=%lld wall_us=%lld cpu_us=%lld voluntary=%ld preempted=%ld errno=%d\n",
+                op,(long long)begin,(long long)duration,(long long)cpu,voluntary,preempted,result);
+            duration = 0;
+        }
+    }
+};
 
 class ExclusiveLease {
 public:
@@ -79,6 +121,16 @@ struct PcieTransport::State {
 
     // Members are destroyed in reverse order: keep the lease across fpga_close,
     // including when IQTAXI fails its identity handshake during construction.
+    // One producer per direction; REAP and SUBMIT use separate records.
+    bool trace = [] {
+        const char* flag = std::getenv("IQTAXI_U230_RING_TRACE");
+        return flag && !std::strcmp(flag,"1");
+    }();
+    RingStall rx_submit{"rx_submit"}, tx_submit{"tx_submit"};
+    RingStall rx_reap{"rx_reap"}, tx_reap{"tx_reap"};
+    ~State() {
+        rx_submit.flush(); tx_submit.flush(); rx_reap.flush(); tx_reap.flush();
+    }
     ExclusiveLease lease;
     std::unique_ptr<fpga_t, FpgaCloser> fpga;
 };
@@ -110,6 +162,10 @@ uint32_t PcieTransport::max_ring_slots() noexcept { return V3PCIE_RING_MAX_SLOTS
 
 int PcieTransport::ring_setup(Direction direction, unsigned channel, unsigned slots, unsigned slot_bytes)
 {
+    if (_state->trace) {
+        auto& reap = direction == Direction::Rx ? _state->rx_reap : _state->tx_reap;
+        reap.completed = false;
+    }
     if (direction == Direction::Rx) return fpga_rx_ring_setup(_state->fpga.get(), channel, slots, slot_bytes);
     return fpga_tx_ring_setup(_state->fpga.get(), channel, slots, slot_bytes);
 }
@@ -123,16 +179,24 @@ uint8_t* PcieTransport::ring_buffer(Direction direction, unsigned slot)
 
 int PcieTransport::ring_submit(Direction direction, unsigned slot, unsigned words)
 {
-    if (direction == Direction::Rx) return fpga_rx_ring_submit(_state->fpga.get(), slot, words);
-    return fpga_tx_ring_submit(_state->fpga.get(), slot, words);
+    auto& stats = direction == Direction::Rx ? _state->rx_submit : _state->tx_submit;
+    return stats.measure(_state->trace,[&] {
+        if (direction == Direction::Rx) return fpga_rx_ring_submit(_state->fpga.get(), slot, words);
+        return fpga_tx_ring_submit(_state->fpga.get(), slot, words);
+    });
 }
 
 int PcieTransport::ring_reap(Direction direction, Completion& completion, unsigned timeout_ms)
 {
     auto* fpga = _state->fpga.get();
     fpga_rx_ring_req result{};
-    const int rc = direction == Direction::Rx ? fpga_rx_ring_reap(fpga, &result, timeout_ms)
-                                              : fpga_tx_ring_reap(fpga, &result, timeout_ms);
+    auto& stats = direction == Direction::Rx ? _state->rx_reap : _state->tx_reap;
+    // Exclude the deliberately long wait before a timed first sample.
+    const int rc = stats.measure(_state->trace && stats.completed,[&] {
+        return direction == Direction::Rx ? fpga_rx_ring_reap(fpga, &result, timeout_ms)
+                                          : fpga_tx_ring_reap(fpga, &result, timeout_ms);
+    });
+    if (rc == 0 && _state->trace) stats.completed = true;
     if (rc == 0) completion = {result.slot, result.length_dw, result.error};
     return rc;
 }

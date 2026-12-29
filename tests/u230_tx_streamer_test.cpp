@@ -199,6 +199,59 @@ static void check_ready_dma(unsigned channels, unsigned extra, bool buffered, bo
     check(tx.playback_report().last_tick==first+(4+extra)*mtu-1,"wrong last tick");
 }
 
+// Two producers share a small ring. Check each producer's order independently:
+// scheduling can interleave writes, but cannot tear a dual-channel frame.
+static void check_dual_publication()
+{
+    setenv("IQTAXI_U230_RT_TX_POLICY","batch",1);
+    constexpr unsigned count = 510 * 60 + 7;
+    unsigned seen[2]{};
+    u230_tx_streamer tx([&](const auto&, const auto& source) {
+        U230TxStreamReport report;
+        std::array<uint8_t,4080> payload{};
+        while (source(payload.data(),payload.size(),report.samples_per_channel)) {
+            for (unsigned i=0; i<510; ++i) {
+                int16_t a,b,c,d;
+                u230::decode_sc16(payload.data()+8*i,true,a,b);
+                u230::decode_sc16(payload.data()+8*i+4,true,c,d);
+                if (report.samples_per_channel+i >= 2*count) {
+                    check(!a && !b && !c && !d,"bad dual EOB padding");
+                    continue;
+                }
+                check(a==1 || a==2,"unpublished TX frame");
+                check(b==int(seen[a-1]) && c==-a && d==-b,"torn or reordered TX frame");
+                ++seen[a-1];
+            }
+            ++report.packets;
+            report.samples_per_channel+=510;
+        }
+        return report;
+    },[]{return 61440000u;},true,5,1);
+    tx.set_channel_mask(3);
+    tx.enable_realtime_tx();
+    tx.set_start_tick(100);
+    tx.set_stream_tx_start();
+    const auto write = [&](int16_t id) {
+        std::vector<int16_t> a(count*2+1), b(count*2+1);
+        for (unsigned i=0;i<count;++i) {
+            a[2*i+1]=id; a[2*i+2]=int16_t(i);
+            b[2*i+1]=-id; b[2*i+2]=-int16_t(i);
+        }
+        for (size_t pos=0;pos<count;) {
+            const void* input[]{a.data()+2*pos+1,b.data()+2*pos+1};
+            const auto n=tx.send_for({input,2},std::min<size_t>(1537,count-pos),MICRORF_FORMAT_INT16,500ms);
+            check(n!=0,"dual TX writer stalled");
+            pos+=n;
+        }
+    };
+    auto writer=std::async(std::launch::async,write,1);
+    write(2);
+    writer.get();
+    tx.set_stream_tx_stop();
+    check(seen[0]==count && seen[1]==count && tx.playback_report().packets==121,"dual TX lost data");
+    unsetenv("IQTAXI_U230_RT_TX_POLICY");
+}
+
 static void check_publication()
 {
     setenv("IQTAXI_U230_LATENCY","1",1);
@@ -405,13 +458,111 @@ static void check_tx_worker_cpu()
 }
 #endif
 
+static void check_r1_tx()
+{
+    constexpr uint64_t first=0xfffffffeULL;
+    u230_tx_streamer tx([](const auto& opt,const auto& source) {
+        check(opt.sample_rate_hz==122880000 && opt.channel_mask==1 && opt.first_tick==first,
+              "R1 TX profile");
+        U230TxStreamReport report;
+        report.first_tick=opt.first_tick;
+        std::array<uint8_t,4080> payload;
+        while(source(payload.data(), payload.size(), report.samples_per_channel)) {
+            for(unsigned j=0;j<1020;++j) {
+                const int sample=int(report.samples_per_channel)+j;
+                int16_t i=0,q=0;
+                u230::decode_sc16(payload.data()+4*j,true,i,q);
+                check(sample<1021 ? (i==sample+1 && q==-sample-1) : (!i && !q),
+                      "R1 TX sample order or EOB padding");
+            }
+            report.samples_per_channel+=1020;
+            ++report.packets;
+        }
+        report.last_tick=report.first_tick+report.samples_per_channel-1;
+        return report;
+    }, []{return 122880000u;},false,8,2);
+    tx.set_channel_mask(3);
+    rejects<std::invalid_argument>([&]{ tx.set_stream_tx_start(); });
+    tx.set_channel_mask(1);
+    rejects<std::invalid_argument>([&]{ tx.set_start_tick(first+1); });
+    tx.set_start_tick(first);
+    tx.set_stream_tx_start();
+    std::array<int16_t,2042> wave{};
+    for(int j=0;j<1021;++j){wave[2*j]=j+1;wave[2*j+1]=-j-1;}
+    const void* data[]{wave.data()};
+    tx_packet_metadata md{};
+    md.flags_valid=md.has_time=md.start_of_burst=md.end_of_burst=true;
+    md.timestamp=first;
+    check(tx.send_for_with_metadata({data,1},1021,MICRORF_FORMAT_INT16,md,100ms)==1021,"R1 TX short");
+    tx.set_stream_tx_stop();
+    check(tx.total_played_samples()==2040 && tx.playback_report().last_tick==first+2039,
+          "R1 TX wrap or final pair");
+}
+
+#ifndef _WIN32
+static void check_elastic_resume(bool dual)
+{
+    const unsigned channels=dual?2:1;
+    const unsigned mtu=1020/channels;
+    std::promise<void> drained;
+    auto first = drained.get_future();
+    u230_tx_streamer tx([&](const auto& options, const U230TxPacketSource& source) {
+        const auto* live = source.target<u230::LiveTxSource>();
+        check(live && live->idle_us, "missing elastic flag");
+        U230TxStreamReport r;
+        std::array<uint8_t,4080> payload{};
+        while (source(payload.data(),payload.size(),r.samples_per_channel)) {
+            int16_t i,q;
+            u230::decode_sc16(payload.data(),true,i,q);
+            check(i==int(r.packets+1) && q==0, "wrong packet after producer gap");
+            ++r.packets;
+            r.samples_per_channel+=mtu;
+            if (r.packets==1) drained.set_value();
+        }
+        r.first_tick=options.first_tick;
+        r.last_tick=r.first_tick+r.samples_per_channel-1+400;
+        return r;
+    }, [dual] {return dual?61440000u:122880000u;},dual,8,1,{},!dual);
+    if (dual) tx.set_channel_mask(3);
+    else {
+        check(tx.get_num_channels()==1,"R1 should default to TX1");
+        rejects<std::invalid_argument>([&]{ tx.set_channel_mask(3); });
+    }
+    tx.set_start_tick(30736320);
+    setenv("IQTAXI_U230_TX_CONTINUITY","elastic",1);
+    tx.set_stream_tx_start();
+    unsetenv("IQTAXI_U230_TX_CONTINUITY");
+    std::array<int16_t,2040> a{};
+    const void* data[]{a.data(),a.data()};
+    a[0]=1;
+    check(tx.send_for({data,channels},mtu,MICRORF_FORMAT_INT16,100ms)==mtu,"first elastic packet");
+    check(first.wait_for(1s)==std::future_status::ready,"elastic start failed");
+    std::this_thread::sleep_for(320ms);
+    tx_packet_metadata md{};
+    md.flags_valid=md.has_time=true;
+    md.timestamp=30736320+mtu;
+    rejects<std::invalid_argument>([&] {
+        tx.send_for_with_metadata({data,channels},mtu,MICRORF_FORMAT_INT16,md,100ms);
+    });
+    a[0]=2;
+    check(tx.send_for({data,channels},mtu,MICRORF_FORMAT_INT16,100ms)==mtu,"resume after silence");
+    tx.set_stream_tx_stop();
+    check(tx.total_played_samples()==2*mtu && tx.playback_report().last_tick==30736320+2*mtu+399,
+          "elastic report lost zero-fill interval");
+}
+#endif
+
 int main()
 try {
+    check_r1_tx();
 #ifdef __linux__
     check_tx_worker_cpu();
 #endif
 #ifndef _WIN32
+    check_elastic_resume(false);
+    check_elastic_resume(true);
     check_publication();
+    check_dual_publication();
     check_realtime_tx_batch();
     check_auto_tx_preload();
     for (const auto* mode : {"batch","feedback"})

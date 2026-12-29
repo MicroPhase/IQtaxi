@@ -87,6 +87,13 @@ int main(){try{
     regs[0x44a20000]=2;regs[0x44a20004]=0x3e03;
     regs[0x44a20100]=2;regs[0x44a20104]=0x1f;
     auto streams=c->getStreamCapabilities();
+    const auto range=c->getSampleRateRange();
+    check(range.minimum==2083334 && range.maximum==61440000 && range.step==1,"2R rate range");
+    fails<std::invalid_argument>([&]{d->setSampleRate(92160000);},"2R accepted high rate");
+    regs[0x44a20004]=0x1ee03;regs[0x44a20100]=regs[0x44a20104]=0;
+    for (double hz : {2083000.,30720001.,61440001.,122881000.})
+        fails<std::invalid_argument>([&]{d->setSampleRate(hz);},"R1 accepted incompatible rate");
+    regs[0x44a20004]=0x3e03;regs[0x44a20100]=2;regs[0x44a20104]=0x1f;
     check(streams.finite_rx && streams.finite_tx && streams.timed_rx && streams.timed_tx,
           "known finite hardware capabilities lost");
     check(streams.rx_source_unbounded && streams.rx_source_stop && !streams.tx_source_stop,
@@ -146,6 +153,7 @@ int main(){try{
     auto before=commands;
     fails([&]{c->setTimeNow(0);},"armed overwrite allowed");
     fails([&]{c->initializeRf();},"armed RF init allowed");
+    fails<U230StateError>([&]{d->setSampleRate(61440000);},"implicit init ignored armed PPS");
     fails([&]{c->configureRf({});},"armed RF config allowed");
     fails([&]{c->setClockSource(U230ClockSource::GpsPps);},"armed source change allowed");
     check(commands==before+1,"armed rejection submitted mutating time command"); // source read snapshots once
@@ -314,6 +322,9 @@ int main(){try{
     check(noos_boundary::rf.tx_attenuation_mdB[0]==89750&&regs[0x44a04418]==3,"RF failure didn't mute");
     noos_boundary::wrong_get.clear();fails([&]{c->getRfConfiguration();},"fault returned stale RF cache");
     context=c->getTimeContext();check(!context.rate_valid&&context.configuration_generation>g,"RF failure retained valid old time");
+    const auto inits=noos_boundary::initializations;
+    fails<U230StateError>([&]{d->setSampleRate(61440000);},"rate setter masked RF failure");
+    check(noos_boundary::initializations==inits,"rate setter reinitialized faulted device");
     // Recover explicitly, then inject a no-OS setter fault (not just a bad
     // readback). Neither failure may masquerade as successful cached tuning.
     c->initializeRf(init);c->setTimeNow(0);
@@ -336,6 +347,14 @@ int main(){try{
           !c->getTimeContext().rate_valid,"LVDS delay mismatch did not fail closed");
     check(noos_boundary::missing_context==0,"fault-path mute lost no-OS context");
     check(opens==1,"capability opened another device");
+    auto fresh=Device::makeDevice("U230_PCIE",std::to_string(400000+::getpid()));
+    const auto initial=noos_boundary::initializations;
+    fresh->setSampleRate(30720000);
+    const auto writes=noos_boundary::writes;
+    fresh->setSampleRate(30720000);
+    check(noos_boundary::initializations==initial+1 && noos_boundary::writes==writes &&
+          fresh->getSampleRate()==30720000 && !queryU230Capabilities(*fresh)->getRfConfiguration().tx_enabled,
+          "first rate must initialize muted once, repeated rate must not reconfigure");
     std::cout<<"PASS U230 public capability, coherent ticks, no PPS, armed interlocks, timeout/cancel and source contract\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
 

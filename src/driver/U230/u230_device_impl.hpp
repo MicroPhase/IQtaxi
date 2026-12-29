@@ -10,7 +10,7 @@ namespace sdr { namespace driver {
 class u230_rx_streamer;
 class u230_tx_streamer;
 
-class u230_device_impl final : public api::Device, public u230_device_capabilities {
+class u230_device_impl final : public api::Device, public u230_device_capabilities, public api::U230PhysicalModeControl {
 public:
     explicit u230_device_impl(const std::string& address);
     ~u230_device_impl() override;
@@ -27,6 +27,8 @@ public:
     void set_channel_enable(uint32_t mask) override;
     uint32_t getSampleRate() override;
     void setSampleRate(double rate) override;
+    api::U230Ad9361Report initializePhysicalMode(api::U230PhysicalMode,
+                                               const api::U230Ad9361Options&) override;
     api::U230RfConfiguration configureRf(const api::U230RfConfiguration&) override;
     void set_rx_freq(uint64_t frequency, size_t channel) override;
     void set_tx_freq(uint64_t frequency, size_t channel) override;
